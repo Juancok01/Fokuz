@@ -146,6 +146,27 @@
 	const musicActive = $derived(ytPlayer.currentPlaylistId !== null || ambientActive);
 	let showWidget = $derived(!pomodoroUI.isMaximized && (pomodoroActive || musicActive));
 
+	// ---------- Reproducir una playlist: preguntar si va con Pomodoro ----------
+	let playChoice = $state<{ playlistId: string; index: number; name: string } | null>(null);
+
+	/** Si ya hay música o un Pomodoro en marcha, reproduce directo; si no, pregunta. */
+	function requestPlay(playlistId: string, index = 0) {
+		const playlist = ytPlayer.getPlaylist(playlistId);
+		if (!playlist || playlist.tracks.length === 0) return;
+		if (pomodoro.running || pomodoro.awaitingAck || ytPlayer.currentPlaylistId !== null) {
+			ytPlayer.playTrack(playlistId, index);
+			return;
+		}
+		playChoice = { playlistId, index, name: playlist.name };
+	}
+
+	function confirmPlay(withPomodoro: boolean) {
+		if (!playChoice) return;
+		ytPlayer.playTrack(playChoice.playlistId, playChoice.index);
+		if (withPomodoro && !pomodoro.running && !pomodoro.awaitingAck) startPomodoro();
+		playChoice = null;
+	}
+
 	function stopAllMusic() {
 		ytPlayer.stop();
 		noiseRain = false;
@@ -177,6 +198,51 @@
 <audio bind:this={audioBrown} loop preload="none" src="https://upload.wikimedia.org/wikipedia/commons/4/47/Wind_in_forest_%28Gravity_Sound%29.wav" crossorigin="anonymous"></audio>
 <audio bind:this={audioFire} loop preload="none" src="https://actions.google.com/sounds/v1/ambiences/fire.ogg" crossorigin="anonymous"></audio>
 <audio bind:this={audioAlarm} loop src="https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg" crossorigin="anonymous"></audio>
+
+<svelte:window onkeydown={(e) => { if (playChoice && e.key === 'Escape') playChoice = null; }} />
+
+{#if playChoice}
+	<!-- Modal: ¿escuchar la playlist con Pomodoro o solo música? -->
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="fixed inset-0 bg-black/60 z-[120] flex items-center justify-center p-4 backdrop-blur-sm" onclick={() => (playChoice = null)}>
+		<div
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="play-choice-title"
+			tabindex="-1"
+			class="bg-[#0d1216] border border-brand-divider rounded-2xl p-6 w-full max-w-sm shadow-2xl relative animate-in fade-in zoom-in-95 duration-200"
+			onclick={(e) => e.stopPropagation()}
+		>
+			<button type="button" class="absolute top-4 right-4 p-1.5 rounded-full text-brand-text-muted hover:text-brand-text hover:bg-brand-surface transition-colors" onclick={() => (playChoice = null)} aria-label="Cerrar">
+				<X class="w-5 h-5" />
+			</button>
+			<div class="w-10 h-10 rounded-xl bg-brand-accent/10 border border-brand-accent/20 flex items-center justify-center text-brand-accent mb-4">
+				<Music class="w-5 h-5" />
+			</div>
+			<h3 id="play-choice-title" class="text-lg font-bold text-brand-text mb-1 pr-8">¿Cómo quieres escuchar?</h3>
+			<p class="text-xs text-brand-text-muted mb-6 truncate">Playlist: <span class="font-bold text-brand-text">{playChoice.name}</span></p>
+
+			<div class="flex flex-col gap-3">
+				<!-- svelte-ignore a11y_autofocus -->
+				<button type="button" autofocus class="w-full flex items-center gap-3 p-4 rounded-xl bg-brand-accent text-brand-bg text-left hover:brightness-105 transition-all" onclick={() => confirmPlay(true)}>
+					<Timer class="w-5 h-5 shrink-0" />
+					<span>
+						<span class="block text-sm font-bold">Con Pomodoro</span>
+						<span class="block text-[11px] opacity-80">Inicia el temporizador de {pomodoro.phase === 'focus' ? `enfoque (${focusMins} min)` : `descanso (${breakMins} min)`} y la música</span>
+					</span>
+				</button>
+				<button type="button" class="w-full flex items-center gap-3 p-4 rounded-xl bg-[#070b0e] border border-brand-divider text-brand-text text-left hover:border-brand-accent/50 transition-all" onclick={() => confirmPlay(false)}>
+					<Music class="w-5 h-5 shrink-0 text-brand-accent" />
+					<span>
+						<span class="block text-sm font-bold">Solo música</span>
+						<span class="block text-[11px] text-brand-text-muted">Escucha la playlist sin temporizador</span>
+					</span>
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
 
 {#if pomodoroUI.isMaximized}
 	<div class="absolute inset-0 z-40 bg-[#070b0e] flex flex-col animate-in fade-in zoom-in-95 duration-200">
@@ -442,13 +508,26 @@
 														{/if}
 													</div>
 												</div>
-												<div class="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-													<button class="p-1.5 rounded-lg text-brand-text-muted hover:text-brand-accent transition-colors" onclick={(e) => { e.stopPropagation(); editPlaylistId = playlist.id; editPlaylistName = playlist.name; }}>
+												<div class="flex items-center gap-1">
+													{#if playlist.tracks.length > 0}
+														{#if ytPlayer.currentPlaylistId === playlist.id}
+															<button class="p-1.5 rounded-lg text-brand-bg bg-brand-accent" onclick={(e) => { e.stopPropagation(); ytPlayer.togglePlay(); }} title={ytPlayer.isPlaying ? 'Pausar' : 'Reanudar'} aria-label={ytPlayer.isPlaying ? 'Pausar playlist' : 'Reanudar playlist'}>
+																{#if ytPlayer.isPlaying}<Pause class="w-3.5 h-3.5" fill="currentColor" />{:else}<Play class="w-3.5 h-3.5" fill="currentColor" />{/if}
+															</button>
+														{:else}
+															<button class="p-1.5 rounded-lg text-brand-accent bg-brand-surface border border-brand-divider hover:bg-brand-surface-elevated transition-colors" onclick={(e) => { e.stopPropagation(); requestPlay(playlist.id); }} title="Reproducir playlist" aria-label="Reproducir playlist {playlist.name}">
+																<Play class="w-3.5 h-3.5" fill="currentColor" />
+															</button>
+														{/if}
+													{/if}
+													<div class="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+													<button class="p-1.5 rounded-lg text-brand-text-muted hover:text-brand-accent transition-colors" onclick={(e) => { e.stopPropagation(); editPlaylistId = playlist.id; editPlaylistName = playlist.name; }} aria-label="Renombrar playlist">
 														<Settings2 class="w-3.5 h-3.5" />
 													</button>
-													<button class="p-1.5 rounded-lg text-brand-text-muted hover:text-red-400 transition-colors" onclick={(e) => { e.stopPropagation(); ytPlayer.deletePlaylist(playlist.id); }}>
+													<button class="p-1.5 rounded-lg text-brand-text-muted hover:text-red-400 transition-colors" onclick={(e) => { e.stopPropagation(); ytPlayer.deletePlaylist(playlist.id); }} aria-label="Eliminar playlist">
 														<Trash2 class="w-3.5 h-3.5" />
 													</button>
+													</div>
 												</div>
 											</div>
 											<div class="text-[10px] text-brand-text-muted flex items-center gap-1">
@@ -478,6 +557,17 @@
 											&larr; Volver a Playlists
 										</button>
 										<h4 class="text-xs font-bold text-brand-text truncate flex-1">{currentViewedPlaylist.name}</h4>
+										{#if currentViewedPlaylist.tracks.length > 0}
+											{#if ytPlayer.currentPlaylistId === currentViewedPlaylist.id}
+												<button class="px-3 py-1.5 rounded-lg bg-brand-accent text-brand-bg text-[10px] font-bold flex items-center gap-1.5" onclick={() => ytPlayer.togglePlay()}>
+													{#if ytPlayer.isPlaying}<Pause class="w-3.5 h-3.5" fill="currentColor" /> Pausar{:else}<Play class="w-3.5 h-3.5" fill="currentColor" /> Reanudar{/if}
+												</button>
+											{:else}
+												<button class="px-3 py-1.5 rounded-lg bg-brand-accent text-brand-bg text-[10px] font-bold flex items-center gap-1.5 hover:brightness-105" onclick={() => requestPlay(currentViewedPlaylist.id)}>
+													<Play class="w-3.5 h-3.5" fill="currentColor" /> Reproducir playlist
+												</button>
+											{/if}
+										{/if}
 									</div>
 
 									<form class="flex gap-3 mb-6" onsubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); const url = fd.get('url'); if (url && viewingPlaylistId) { ytPlayer.addTrack(viewingPlaylistId, url.toString()); e.currentTarget.reset(); } }}>
@@ -542,7 +632,7 @@
 																<input type="range" min="0" max="100" value={ytPlayer.volume} oninput={(e) => ytPlayer.setVolume(Number(e.currentTarget.value))} class="w-16 accent-brand-accent h-1 bg-brand-divider rounded-lg appearance-none" />
 															</div>
 														{:else}
-															<button class="p-2 rounded-lg text-brand-text bg-brand-surface border border-brand-divider hover:text-brand-accent transition-colors" onclick={() => ytPlayer.playTrack(viewingPlaylistId!, i)}>
+															<button class="p-2 rounded-lg text-brand-text bg-brand-surface border border-brand-divider hover:text-brand-accent transition-colors" onclick={() => requestPlay(viewingPlaylistId!, i)} aria-label="Reproducir {track.title}">
 																<Play class="w-4 h-4" fill="currentColor" />
 															</button>
 															<button class="p-2 rounded-lg text-brand-text-muted hover:text-brand-accent transition-colors" onclick={() => { editTrackIndex = i; editTrackTitle = track.title; }}>
