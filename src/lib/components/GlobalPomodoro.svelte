@@ -334,7 +334,7 @@
 					</div>
 
 					<!-- Giant Timer -->
-					<div class="bg-[#0d1216] border border-brand-divider rounded-4xl p-8 flex flex-col items-center relative overflow-hidden shadow-2xl h-105">
+					<div class="bg-[#0d1216] border border-brand-divider rounded-4xl p-8 flex flex-col items-center relative overflow-hidden shadow-2xl">
 						<!-- Background glow -->
 						<div class="absolute inset-0 bg-brand-accent/5 radial-gradient-fade z-0"></div>
 						
@@ -364,8 +364,38 @@
 							</div>
 						</div>
 
+						<!-- Controles del temporizador -->
+						<div class="z-20 mt-6 flex items-center justify-center gap-6">
+							<button class="p-3 rounded-full text-brand-text-muted hover:text-brand-text bg-[#070b0e] border border-brand-divider hover:border-brand-accent transition-all" onclick={resetPomodoro} disabled={pomodoro.awaitingAck}>
+								<RotateCcw class="w-4 h-4" />
+							</button>
+							
+							{#if pomodoro.awaitingAck}
+								<button class="w-16 h-16 rounded-full bg-amber-400 text-[#070b0e] flex items-center justify-center hover:scale-105 transition-all shadow-[0_0_20px_rgba(251,191,36,0.5)]" onclick={acknowledgePomodoro}>
+									<Check class="w-8 h-8" strokeWidth={3} />
+								</button>
+							{:else if pomodoro.running}
+								<button class="w-16 h-16 rounded-full bg-brand-accent text-brand-bg flex items-center justify-center hover:scale-105 transition-all shadow-[0_0_20px_var(--color-brand-accent-muted)]" onclick={pausePomodoro}>
+									<Pause class="w-8 h-8" fill="currentColor" />
+								</button>
+							{:else}
+								<button class="w-16 h-16 rounded-full bg-brand-accent text-brand-bg flex items-center justify-center hover:scale-105 transition-all shadow-[0_0_20px_var(--color-brand-accent-muted)]" onclick={startPomodoro}>
+									<Play class="w-8 h-8 ml-1" fill="currentColor" />
+								</button>
+							{/if}
+
+							<button
+								class="p-3 rounded-full text-brand-text-muted hover:text-brand-text bg-[#070b0e] border border-brand-divider hover:border-brand-accent transition-all"
+								onclick={skipPomodoro}
+								title={pomodoro.phase === 'focus' ? 'Saltar al descanso' : 'Saltar al enfoque'}
+								aria-label={pomodoro.phase === 'focus' ? 'Saltar al descanso' : 'Saltar al enfoque'}
+							>
+								<SkipForward class="w-4 h-4" />
+							</button>
+							
+						</div>
 						<!-- Linked Task inner card -->
-						<div class="mt-auto z-10 w-full max-w-sm">
+						<div class="mt-6 z-10 w-full max-w-sm">
 							{#if pomodoro.linkedTaskTitle}
 								<div class="w-full flex items-center justify-between bg-[#070b0e]/80 backdrop-blur-md border border-brand-divider rounded-2xl p-3 shadow-inner">
 									<div class="flex items-center gap-3 min-w-0">
@@ -422,36 +452,6 @@
 							{/if}
 						</div>
 
-						<!-- Floating Play Controls -->
-						<div class="absolute bottom-8 z-20 flex items-center justify-center gap-6">
-							<button class="p-3 rounded-full text-brand-text-muted hover:text-brand-text bg-[#070b0e] border border-brand-divider hover:border-brand-accent transition-all" onclick={resetPomodoro} disabled={pomodoro.awaitingAck}>
-								<RotateCcw class="w-4 h-4" />
-							</button>
-							
-							{#if pomodoro.awaitingAck}
-								<button class="w-16 h-16 rounded-full bg-amber-400 text-[#070b0e] flex items-center justify-center hover:scale-105 transition-all shadow-[0_0_20px_rgba(251,191,36,0.5)]" onclick={acknowledgePomodoro}>
-									<Check class="w-8 h-8" strokeWidth={3} />
-								</button>
-							{:else if pomodoro.running}
-								<button class="w-16 h-16 rounded-full bg-brand-accent text-brand-bg flex items-center justify-center hover:scale-105 transition-all shadow-[0_0_20px_var(--color-brand-accent-muted)]" onclick={pausePomodoro}>
-									<Pause class="w-8 h-8" fill="currentColor" />
-								</button>
-							{:else}
-								<button class="w-16 h-16 rounded-full bg-brand-accent text-brand-bg flex items-center justify-center hover:scale-105 transition-all shadow-[0_0_20px_var(--color-brand-accent-muted)]" onclick={startPomodoro}>
-									<Play class="w-8 h-8 ml-1" fill="currentColor" />
-								</button>
-							{/if}
-
-							<button
-								class="p-3 rounded-full text-brand-text-muted hover:text-brand-text bg-[#070b0e] border border-brand-divider hover:border-brand-accent transition-all"
-								onclick={skipPomodoro}
-								title={pomodoro.phase === 'focus' ? 'Saltar al descanso' : 'Saltar al enfoque'}
-								aria-label={pomodoro.phase === 'focus' ? 'Saltar al descanso' : 'Saltar al enfoque'}
-							>
-								<SkipForward class="w-4 h-4" />
-							</button>
-							
-						</div>
 					</div>
 
 					<!-- Playlist Section -->
