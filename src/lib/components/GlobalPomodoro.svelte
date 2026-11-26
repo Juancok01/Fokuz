@@ -473,6 +473,14 @@
 						</div>
 
 						{#if audioMode === 'music'}
+							{#if ytPlayer.errorMessage}
+								<div role="alert" class="flex items-start gap-3 mb-4 p-3 rounded-xl border border-amber-400/40 bg-amber-400/10 text-amber-300">
+									<p class="text-[11px] font-semibold leading-relaxed flex-1">{ytPlayer.errorMessage} Prueba con otro enlace de YouTube (los videos oficiales de discográficas suelen bloquearlo).</p>
+									<button class="p-1 rounded-md hover:bg-amber-400/10 shrink-0" onclick={() => ytPlayer.dismissError()} aria-label="Cerrar aviso">
+										<X class="w-3.5 h-3.5" />
+									</button>
+								</div>
+							{/if}
 							{#if viewingPlaylistId === null}
 								<!-- Vista de Playlists -->
 								<form class="flex gap-3 mb-6" onsubmit={(e) => { e.preventDefault(); if (newPlaylistName.trim()) { ytPlayer.createPlaylist(newPlaylistName.trim()); newPlaylistName = ''; } }}>
@@ -605,7 +613,11 @@
 																		<span class="px-1.5 py-0.5 rounded text-[8px] font-bold bg-brand-accent text-brand-bg uppercase">En vivo</span>
 																	{/if}
 																</div>
-																<p class="text-[10px] text-brand-text-muted truncate">Pista de YouTube</p>
+																{#if ytPlayer.isBlocked(track.id)}
+																	<p class="text-[10px] text-amber-400 truncate">No se puede reproducir fuera de YouTube</p>
+																{:else}
+																	<p class="text-[10px] text-brand-text-muted truncate">Pista de YouTube</p>
+																{/if}
 															{/if}
 														</div>
 													</div>
@@ -795,7 +807,11 @@
 		{:else}
 		<!-- Solo música: nombre de la pista en lugar del reloj -->
 		<div class="flex flex-col justify-center min-w-0 max-w-[120px] md:max-w-[180px]">
-			<span class="text-[8px] font-bold text-brand-accent uppercase tracking-wider">{ytPlayer.isPlaying ? 'Sonando' : (ytPlayer.currentTrack ? 'En pausa' : 'Ambiente')}</span>
+			{#if ytPlayer.errorMessage && !ytPlayer.isPlaying}
+				<span class="text-[8px] font-bold text-amber-400 uppercase tracking-wider" title={ytPlayer.errorMessage}>No disponible</span>
+			{:else}
+				<span class="text-[8px] font-bold text-brand-accent uppercase tracking-wider">{ytPlayer.isPlaying ? 'Sonando' : (ytPlayer.currentTrack ? 'En pausa' : 'Ambiente')}</span>
+			{/if}
 			<span class="text-xs font-bold text-brand-text truncate" title={ytPlayer.currentTrack?.title}>{ytPlayer.currentTrack?.title ?? 'Sonido ambiente'}</span>
 		</div>
 		{/if}

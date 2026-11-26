@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import { supabase } from '$lib/supabaseClient';
+import { nextPlayableIndex, youtubeErrorMessage } from '$lib/youtubeErrors';
 
 export type PlaylistItem = {
 	id: string; // YouTube video ID
@@ -27,8 +28,16 @@ class YouTubePlayer {
 	isPlaying = $state<boolean>(false);
 	volume = $state<number>(50);
 	isReady = $state<boolean>(false);
-	
+	/** Videos que YouTube no deja reproducir aquí (solo durante esta visita). */
+	blockedTrackIds = $state<string[]>([]);
+	/** Último problema al reproducir, para mostrarlo en pantalla. */
+	errorMessage = $state<string | null>(null);
+
 	private player: any = null;
+	/** Se pidió reproducir antes de que el reproductor estuviera listo. */
+	private pendingPlay = false;
+	/** El aviso es "no se pudo reproducir nada": se quita en cuanto algo suene. */
+	private errorIsFatal = false;
 	private containerId: string = 'youtube-player-container';
 
 	constructor() {
@@ -77,20 +86,59 @@ class YouTubePlayer {
 				playsinline: 1
 			},
 			events: {
-				onReady: (event: any) => {
+				onReady: () => {
 					this.isReady = true;
 					this.player.setVolume(this.volume);
+					// Si se pidió reproducir mientras cargaba, arrancar ahora
+					const track = this.currentTrack;
+					if (this.pendingPlay && track) this.player.loadVideoById(track.id);
+					this.pendingPlay = false;
 				},
 				onStateChange: (event: any) => {
 					// YT.PlayerState.PLAYING === 1
 					// YT.PlayerState.PAUSED === 2
 					// YT.PlayerState.ENDED === 0
-					if (event.data === 1) this.isPlaying = true;
+					if (event.data === 1) {
+						this.isPlaying = true;
+						// El aviso de "se saltó X" se deja para que se lea; el de "nada suena" ya no aplica
+						if (this.errorIsFatal) this.errorMessage = null;
+					}
 					if (event.data === 2) this.isPlaying = false;
 					if (event.data === 0) this.next(); // Auto-play next song
-				}
+				},
+				onError: (event: any) => this.handleError(Number(event.data))
 			}
 		});
+	}
+
+	/** YouTube no pudo reproducir la pista actual: marcarla y pasar a la siguiente que funcione. */
+	private handleError(code: number) {
+		this.isPlaying = false;
+		const playlist = this.getActivePlaylist();
+		const track = this.currentTrack;
+		if (!playlist || !track) return;
+
+		if (!this.blockedTrackIds.includes(track.id)) this.blockedTrackIds.push(track.id);
+		const blocked = new Set(this.blockedTrackIds);
+		const next = nextPlayableIndex(playlist.tracks.map((t) => t.id), this.currentTrackIndex, blocked);
+
+		if (next === null || next === this.currentTrackIndex) {
+			this.errorMessage = `«${track.title}»: ${youtubeErrorMessage(code)} Ninguna otra canción de la playlist se puede reproducir aquí.`;
+			this.errorIsFatal = true;
+			return;
+		}
+		this.errorMessage = `Se saltó «${track.title}»: ${youtubeErrorMessage(code)}`;
+		this.errorIsFatal = false;
+		this.playTrack(playlist.id, next);
+	}
+
+	/** ¿YouTube bloqueó esta pista en esta visita? */
+	isBlocked(trackId: string): boolean {
+		return this.blockedTrackIds.includes(trackId);
+	}
+
+	dismissError() {
+		this.errorMessage = null;
 	}
 
 	// === PLAYLIST MANAGEMENT ===
@@ -231,6 +279,8 @@ class YouTubePlayer {
 	/** Detiene la música y suelta la playlist activa (oculta el reproductor flotante). */
 	stop() {
 		this.pause();
+		this.pendingPlay = false;
+		this.errorMessage = null;
 		this.currentPlaylistId = null;
 		this.currentTrackIndex = 0;
 	}
@@ -248,19 +298,24 @@ class YouTubePlayer {
 	next() {
 		const p = this.getActivePlaylist();
 		if (!p || p.tracks.length === 0) return;
-		this.currentTrackIndex = (this.currentTrackIndex + 1) % p.tracks.length;
-		this.playTrack(this.currentPlaylistId!, this.currentTrackIndex);
+		// Salta las pistas que YouTube ya bloqueó; si todas lo están, intenta la siguiente igual
+		const next =
+			nextPlayableIndex(p.tracks.map((t) => t.id), this.currentTrackIndex, new Set(this.blockedTrackIds)) ??
+			(this.currentTrackIndex + 1) % p.tracks.length;
+		this.playTrack(p.id, next);
 	}
 
 	playTrack(playlistId: string, index: number) {
 		const playlist = this.getPlaylist(playlistId);
 		if (!playlist || index < 0 || index >= playlist.tracks.length) return;
-		
+
 		this.currentPlaylistId = playlistId;
 		this.currentTrackIndex = index;
-		
+
 		if (this.isReady && this.player) {
 			this.player.loadVideoById(playlist.tracks[this.currentTrackIndex].id);
+		} else {
+			this.pendingPlay = true;
 		}
 	}
 
