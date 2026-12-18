@@ -15,6 +15,7 @@ import {
 	sumByType,
 	sumSubcategoryBudgets,
 	summarizeCategoryBudgets,
+	summarizeSavings,
 	txInRange,
 	type TxType
 } from './finance';
@@ -110,6 +111,35 @@ describe('totales del mes', () => {
 		expect(res[1].used).toBe(100_000);
 		expect(res[1].pct).toBe(50);
 		expect(res[1].tone).toBe('good');
+	});
+
+	it('resume ahorro acumulado por categoría y subcategoría separando el mes actual', () => {
+		const cats = [
+			{ id: 1, name: 'CDT', icon: '🏦' },
+			{ id: 2, name: 'Bolsillo', icon: '🎯' }
+		];
+		const subs = [
+			{ id: 10, name: 'CDT Nu' },
+			{ id: 11, name: 'Viajes' }
+		];
+		const txs = [
+			{ type: 'saving' as TxType, amount: 1_000_000, date: '2026-11-15', category_id: 1, subcategory_id: 10 },
+			{ type: 'saving' as TxType, amount: 500_000, date: '2026-12-05', category_id: 1, subcategory_id: 10 },
+			{ type: 'saving' as TxType, amount: 500_000, date: '2026-12-10', category_id: 2, subcategory_id: 11 },
+			{ type: 'expense' as TxType, amount: 200_000, date: '2026-12-10', category_id: 1, subcategory_id: null }
+		];
+
+		const res = summarizeSavings(txs, cats, subs, '2026-12-01', '2027-01-01');
+		expect(res.total).toBe(2_000_000);
+		expect(res.monthTotal).toBe(1_000_000);
+		expect(res.groups).toHaveLength(2);
+		expect(res.groups[0].name).toBe('CDT');
+		expect(res.groups[0].total).toBe(1_500_000);
+		expect(res.groups[0].monthTotal).toBe(500_000);
+		expect(res.groups[0].sharePct).toBe(75);
+		expect(res.groups[0].subs).toEqual([{ name: 'CDT Nu', total: 1_500_000, monthTotal: 500_000 }]);
+		expect(res.groups[1].name).toBe('Bolsillo');
+		expect(res.groups[1].total).toBe(500_000);
 	});
 
 	it('filtra por rango [inicio, fin) del mes', () => {

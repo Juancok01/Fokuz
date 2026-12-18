@@ -256,6 +256,81 @@ export function summarizeCategoryBudgets(
 	return result.sort((a, b) => b.pct - a.pct || b.used - a.used);
 }
 
+export interface SavingsGroup {
+	key: string;
+	name: string;
+	icon: string;
+	total: number;
+	monthTotal: number;
+	sharePct: number;
+	subs: { name: string; total: number; monthTotal: number }[];
+}
+
+/**
+ * Resume el ahorro acumulado del tablero agrupado por categoría (y subcategoría),
+ * junto con lo apartado en el mes [monthStart, nextMonthStart).
+ */
+export function summarizeSavings(
+	allTx: Pick<FinanceTransaction, 'type' | 'amount' | 'date' | 'category_id' | 'subcategory_id'>[],
+	categories: Pick<FinanceCategory, 'id' | 'name' | 'icon'>[],
+	subcategories: Pick<FinanceSubcategory, 'id' | 'name'>[],
+	monthStart: string,
+	nextMonthStart: string
+): { total: number; monthTotal: number; groups: SavingsGroup[] } {
+	const catMap = new Map(categories.map((c) => [c.id, c]));
+	const subMap = new Map(subcategories.map((s) => [s.id, s]));
+	const byCat = new Map<
+		string,
+		{ total: number; monthTotal: number; subs: Map<string, { total: number; monthTotal: number }> }
+	>();
+
+	let total = 0;
+	let monthTotal = 0;
+
+	for (const t of allTx) {
+		if (t.type !== 'saving') continue;
+		const amt = Number(t.amount) || 0;
+		if (amt <= 0) continue;
+		const inMonth = t.date >= monthStart && t.date < nextMonthStart;
+		total += amt;
+		if (inMonth) monthTotal += amt;
+
+		const key = t.category_id ? String(t.category_id) : 'none';
+		const entry = byCat.get(key) ?? { total: 0, monthTotal: 0, subs: new Map() };
+		entry.total += amt;
+		if (inMonth) entry.monthTotal += amt;
+
+		if (t.subcategory_id) {
+			const subName = subMap.get(t.subcategory_id)?.name ?? 'Otra';
+			const subEntry = entry.subs.get(subName) ?? { total: 0, monthTotal: 0 };
+			subEntry.total += amt;
+			if (inMonth) subEntry.monthTotal += amt;
+			entry.subs.set(subName, subEntry);
+		}
+		byCat.set(key, entry);
+	}
+
+	const groups: SavingsGroup[] = [...byCat.entries()]
+		.map(([key, v]) => {
+			const cat = key === 'none' ? undefined : catMap.get(Number(key));
+			const subs = [...v.subs.entries()]
+				.map(([name, s]) => ({ name, total: s.total, monthTotal: s.monthTotal }))
+				.sort((a, b) => b.total - a.total);
+			return {
+				key,
+				name: cat?.name ?? 'Sin categoría',
+				icon: cat?.icon ?? '🐷',
+				total: v.total,
+				monthTotal: v.monthTotal,
+				sharePct: total > 0 ? (v.total / total) * 100 : 0,
+				subs
+			};
+		})
+		.sort((a, b) => b.total - a.total);
+
+	return { total, monthTotal, groups };
+}
+
 /**
  * Saldo = saldo inicial + movimientos con signo.
  * Con `beforeISO` solo cuenta los movimientos anteriores a esa fecha (saldo al inicio de ese día).
