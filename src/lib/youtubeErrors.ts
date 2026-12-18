@@ -38,3 +38,51 @@ export function nextPlayableIndex(
 	}
 	return null;
 }
+
+export type PlayableQueue = {
+	videoIds: string[];
+	/** Índice original de cada elemento de `videoIds` dentro de la playlist. */
+	trackIndices: number[];
+	/** Posición inicial dentro de `videoIds`. */
+	startPos: number;
+};
+
+/**
+ * Construye la cola reproducible para `loadPlaylist`, omitiendo pistas bloqueadas
+ * y traduciendo `startIndex` a la posición equivalente dentro de la cola filtrada.
+ * Si la pista pedida está bloqueada, arranca en la siguiente reproducible (dando la vuelta).
+ * Si todas están bloqueadas, conserva la lista completa para permitir reintentar.
+ */
+export function buildPlayableQueue(
+	trackIds: readonly string[],
+	startIndex: number,
+	blocked: ReadonlySet<string>
+): PlayableQueue {
+	const n = trackIds.length;
+	if (n === 0) return { videoIds: [], trackIndices: [], startPos: 0 };
+
+	const safeStart = ((startIndex % n) + n) % n;
+	const videoIds: string[] = [];
+	const trackIndices: number[] = [];
+
+	for (let i = 0; i < n; i++) {
+		if (!blocked.has(trackIds[i])) {
+			videoIds.push(trackIds[i]);
+			trackIndices.push(i);
+		}
+	}
+
+	if (videoIds.length === 0) {
+		return {
+			videoIds: [...trackIds],
+			trackIndices: trackIds.map((_, i) => i),
+			startPos: safeStart
+		};
+	}
+
+	// Primera pista reproducible en o después de safeStart; si no hay, la primera de la cola.
+	const exactOrAfter = trackIndices.findIndex((idx) => idx >= safeStart);
+	const startPos = exactOrAfter === -1 ? 0 : exactOrAfter;
+
+	return { videoIds, trackIndices, startPos };
+}

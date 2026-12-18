@@ -191,8 +191,11 @@
 
 </script>
 
-<!-- The audio and youtube container MUST always be in the DOM to keep playing -->
-<div id="youtube-player-container" class="hidden"></div>
+<!-- El reproductor de YouTube necesita al menos 200x200 y no estar en display:none,
+     si no el navegador frena el paso automático a la siguiente canción. -->
+<div aria-hidden="true" class="fixed -left-[9999px] -top-[9999px] w-[200px] h-[200px] opacity-0 pointer-events-none overflow-hidden">
+	<div id="youtube-player-container"></div>
+</div>
 <!-- preload="none": los sonidos (≈18 MB) solo se descargan al activarlos -->
 <audio bind:this={audioRain} loop preload="none" src="https://actions.google.com/sounds/v1/weather/rain_heavy_loud.ogg" crossorigin="anonymous"></audio>
 <audio bind:this={audioBrown} loop preload="none" src="https://upload.wikimedia.org/wikipedia/commons/4/47/Wind_in_forest_%28Gravity_Sound%29.wav" crossorigin="anonymous"></audio>

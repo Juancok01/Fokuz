@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import { supabase } from '$lib/supabaseClient';
-import { nextPlayableIndex, youtubeErrorMessage } from '$lib/youtubeErrors';
+import { buildPlayableQueue, nextPlayableIndex, youtubeErrorMessage } from '$lib/youtubeErrors';
 
 export type PlaylistItem = {
 	id: string; // YouTube video ID
@@ -36,6 +36,14 @@ class YouTubePlayer {
 	private player: any = null;
 	/** Se pidió reproducir antes de que el reproductor estuviera listo. */
 	private pendingPlay = false;
+	/** El usuario quiere que la música siga sonando (se apaga al pausar o detener). */
+	private wantPlay = false;
+	/** Estamos cargando o pasando automáticamente a la siguiente canción. */
+	private transitioning = false;
+	/** Mapeo entre la posición en la cola de YouTube y el índice en `playlist.tracks`. */
+	private queueTrackIndices: number[] = [];
+	private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+	private visibilityBound = false;
 	/** El aviso es "no se pudo reproducir nada": se quita en cuanto algo suene. */
 	private errorIsFatal = false;
 	private containerId: string = 'youtube-player-container';
@@ -49,7 +57,18 @@ class YouTubePlayer {
 	init(containerId: string) {
 		if (!browser) return;
 		this.containerId = containerId;
-		
+
+		if (!this.visibilityBound) {
+			this.visibilityBound = true;
+			document.addEventListener('visibilitychange', () => {
+				if (!document.hidden && this.wantPlay && this.transitioning && this.isReady && this.player) {
+					const state = typeof this.player.getPlayerState === 'function' ? this.player.getPlayerState() : -1;
+					if (state === 0) this.next();
+					else if (state !== 1 && state !== 3) this.player.playVideo();
+				}
+			});
+		}
+
 		if (window.YT && window.YT.Player) {
 			this.createPlayer();
 		} else {
@@ -68,20 +87,54 @@ class YouTubePlayer {
 		}
 	}
 
+	private clearResumeTimer() {
+		if (this.resumeTimer != null) {
+			clearTimeout(this.resumeTimer);
+			this.resumeTimer = null;
+		}
+	}
+
+	/** Sincroniza `currentTrackIndex` con la pista real que está reproduciendo YouTube. */
+	private syncTrackIndexFromPlayer() {
+		if (!this.player || typeof this.player.getPlaylistIndex !== 'function') return;
+		const ytIndex = this.player.getPlaylistIndex();
+		if (ytIndex >= 0 && ytIndex < this.queueTrackIndices.length) {
+			this.currentTrackIndex = this.queueTrackIndices[ytIndex];
+		}
+	}
+
+	/** Si YouTube dejó la siguiente pista en espera/pausa al cambiar, intenta arrancarla. */
+	private schedulePlayNudge(delayMs = 800, fallbackNext = false) {
+		this.clearResumeTimer();
+		this.resumeTimer = setTimeout(() => {
+			this.resumeTimer = null;
+			if (!this.wantPlay || !this.transitioning || !this.isReady || !this.player) return;
+			const state = typeof this.player.getPlayerState === 'function' ? this.player.getPlayerState() : -1;
+			if (state === 1 || state === 3) return; // ya sonando o cargando
+			if (fallbackNext && state === 0) {
+				this.next();
+			} else {
+				this.player.playVideo();
+			}
+		}, delayMs);
+	}
+
 	private createPlayer() {
 		const activePlaylist = this.getActivePlaylist();
 		const videoId = activePlaylist && activePlaylist.tracks.length > 0 ? activePlaylist.tracks[this.currentTrackIndex].id : '';
 		
 		this.player = new window.YT.Player(this.containerId, {
-			height: '0',
-			width: '0',
+			height: '200',
+			width: '200',
 			videoId: videoId,
 			playerVars: {
 				autoplay: 0,
 				controls: 0,
 				disablekb: 1,
+				enablejsapi: 1,
 				fs: 0,
 				modestbranding: 1,
+				origin: window.location.origin,
 				rel: 0,
 				playsinline: 1
 			},
@@ -89,22 +142,42 @@ class YouTubePlayer {
 				onReady: () => {
 					this.isReady = true;
 					this.player.setVolume(this.volume);
-					// Si se pidió reproducir mientras cargaba, arrancar ahora
-					const track = this.currentTrack;
-					if (this.pendingPlay && track) this.player.loadVideoById(track.id);
-					this.pendingPlay = false;
+					// Si se pidió reproducir mientras cargaba, arrancar ahora con toda la cola
+					if (this.pendingPlay && this.currentPlaylistId) {
+						this.pendingPlay = false;
+						this.playTrack(this.currentPlaylistId, this.currentTrackIndex);
+					} else {
+						this.pendingPlay = false;
+					}
 				},
 				onStateChange: (event: any) => {
-					// YT.PlayerState.PLAYING === 1
-					// YT.PlayerState.PAUSED === 2
-					// YT.PlayerState.ENDED === 0
+					// YT.PlayerState: UNSTARTED=-1, ENDED=0, PLAYING=1, PAUSED=2, BUFFERING=3, CUED=5
 					if (event.data === 1) {
+						this.clearResumeTimer();
+						this.transitioning = false;
 						this.isPlaying = true;
+						this.syncTrackIndexFromPlayer();
 						// El aviso de "se saltó X" se deja para que se lea; el de "nada suena" ya no aplica
 						if (this.errorIsFatal) this.errorMessage = null;
+					} else if (event.data === 3) {
+						this.syncTrackIndexFromPlayer();
+					} else if (event.data === 2) {
+						this.isPlaying = false;
+						if (this.wantPlay && this.transitioning) {
+							this.schedulePlayNudge(600);
+						}
+					} else if (event.data === 5) {
+						this.isPlaying = false;
+						if (this.wantPlay && this.transitioning) {
+							this.player.playVideo();
+						}
+					} else if (event.data === 0) {
+						this.isPlaying = false;
+						if (!this.wantPlay) return;
+						// YouTube avanza solo dentro de `loadPlaylist`; si se queda detenido, forzamos el salto
+						this.transitioning = true;
+						this.schedulePlayNudge(1200, true);
 					}
-					if (event.data === 2) this.isPlaying = false;
-					if (event.data === 0) this.next(); // Auto-play next song
 				},
 				onError: (event: any) => this.handleError(Number(event.data))
 			}
@@ -114,6 +187,8 @@ class YouTubePlayer {
 	/** YouTube no pudo reproducir la pista actual: marcarla y pasar a la siguiente que funcione. */
 	private handleError(code: number) {
 		this.isPlaying = false;
+		this.clearResumeTimer();
+		this.syncTrackIndexFromPlayer();
 		const playlist = this.getActivePlaylist();
 		const track = this.currentTrack;
 		if (!playlist || !track) return;
@@ -123,6 +198,8 @@ class YouTubePlayer {
 		const next = nextPlayableIndex(playlist.tracks.map((t) => t.id), this.currentTrackIndex, blocked);
 
 		if (next === null || next === this.currentTrackIndex) {
+			this.wantPlay = false;
+			this.transitioning = false;
 			this.errorMessage = `«${track.title}»: ${youtubeErrorMessage(code)} Ninguna otra canción de la playlist se puede reproducir aquí.`;
 			this.errorIsFatal = true;
 			return;
@@ -178,6 +255,10 @@ class YouTubePlayer {
 	async deletePlaylist(id: string) {
 		this.playlists = this.playlists.filter(p => p.id !== id);
 		if (this.currentPlaylistId === id) {
+			this.clearResumeTimer();
+			this.wantPlay = false;
+			this.transitioning = false;
+			this.queueTrackIndices = [];
 			this.currentPlaylistId = null;
 			this.currentTrackIndex = 0;
 			if (this.isReady && this.player) {
@@ -244,6 +325,10 @@ class YouTubePlayer {
 		playlist.tracks.splice(index, 1);
 		
 		if (this.currentPlaylistId === playlistId) {
+			this.clearResumeTimer();
+			this.wantPlay = false;
+			this.transitioning = false;
+			this.queueTrackIndices = [];
 			if (this.currentTrackIndex >= playlist.tracks.length) {
 				this.currentTrackIndex = Math.max(0, playlist.tracks.length - 1);
 			}
@@ -265,12 +350,20 @@ class YouTubePlayer {
 		if (this.isReady && this.player && this.currentPlaylistId) {
 			const p = this.getActivePlaylist();
 			if (p && p.tracks.length > 0) {
+				if (this.queueTrackIndices.length === 0) {
+					this.playTrack(p.id, this.currentTrackIndex);
+					return;
+				}
+				this.wantPlay = true;
 				this.player.playVideo();
 			}
 		}
 	}
 
 	pause() {
+		this.wantPlay = false;
+		this.transitioning = false;
+		this.clearResumeTimer();
 		if (this.isReady && this.player) {
 			this.player.pauseVideo();
 		}
@@ -280,6 +373,7 @@ class YouTubePlayer {
 	stop() {
 		this.pause();
 		this.pendingPlay = false;
+		this.queueTrackIndices = [];
 		this.errorMessage = null;
 		this.currentPlaylistId = null;
 		this.currentTrackIndex = 0;
@@ -309,11 +403,28 @@ class YouTubePlayer {
 		const playlist = this.getPlaylist(playlistId);
 		if (!playlist || index < 0 || index >= playlist.tracks.length) return;
 
+		const { videoIds, trackIndices, startPos } = buildPlayableQueue(
+			playlist.tracks.map((t) => t.id),
+			index,
+			new Set(this.blockedTrackIds)
+		);
+		if (videoIds.length === 0) return;
+
 		this.currentPlaylistId = playlistId;
-		this.currentTrackIndex = index;
+		this.queueTrackIndices = trackIndices;
+		this.currentTrackIndex = trackIndices[startPos];
+		this.wantPlay = true;
+		this.transitioning = true;
 
 		if (this.isReady && this.player) {
-			this.player.loadVideoById(playlist.tracks[this.currentTrackIndex].id);
+			this.clearResumeTimer();
+			this.player.loadPlaylist({
+				playlist: videoIds,
+				index: startPos,
+				startSeconds: 0
+			});
+			this.player.setLoop(true);
+			this.schedulePlayNudge();
 		} else {
 			this.pendingPlay = true;
 		}
