@@ -67,6 +67,7 @@
 		sumByType,
 		summarizeCategoryBudgets,
 		summarizeSavings,
+		summarizeSavingSubcategories,
 		txInRange
 	} from '$lib/finance';
 
@@ -106,6 +107,7 @@
 	let query = $state('');
 	let pageIndex = $state(0);
 	let budgetCatFilter = $state<number | null>(null);
+	let savingCatFilter = $state<number | null>(null);
 
 	// Hojas / modales
 	let entryOpen = $state(false);
@@ -185,8 +187,22 @@
 	const savingsRate = $derived(savingsRatePct(income, expense));
 	const onTarget = $derived(income > 0 && savingsRate >= goal);
 
-	// ---------- Ahorros apartados (acumulado histórico por categoría) ----------
+	// ---------- Ahorros apartados (acumulado histórico por categoría y subcategoría) ----------
 	const savingsSummary = $derived(summarizeSavings(transactions, categories, subcategories, monthStart, nextMonthStart));
+	const savingSubs = $derived(
+		summarizeSavingSubcategories(transactions, categories, subcategories, monthStart, nextMonthStart)
+	);
+	const savingSubFilterCats = $derived.by(() => {
+		const seen = new Map<number, FinanceCategory>();
+		for (const s of savingSubs) seen.set(s.cat.id, s.cat);
+		return [...seen.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'es'));
+	});
+	const activeSavingCatFilter = $derived(
+		savingCatFilter !== null && savingSubFilterCats.some((c) => c.id === savingCatFilter) ? savingCatFilter : null
+	);
+	const filteredSavingSubs = $derived(
+		activeSavingCatFilter === null ? savingSubs : savingSubs.filter((s) => s.cat.id === activeSavingCatFilter)
+	);
 
 	// ---------- Cuentas y billeteras (¿dónde está la plata?) ----------
 	const accountsSummary = $derived.by(() => {
@@ -996,7 +1012,7 @@
 		</section>
 
 		<!-- Ahorros apartados -->
-		{#if savingsSummary.total > 0}
+		{#if savingsSummary.total > 0 || savingSubs.length > 0}
 			<section class="order-4 lg:order-3 rounded-2xl border border-[#3987e5]/30 bg-brand-surface p-4 sm:p-5">
 				<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
 					<div>
@@ -1021,33 +1037,94 @@
 						</button>
 					</div>
 				</div>
-				<ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-					{#each savingsSummary.groups as g (g.key)}
-						<li class="rounded-xl bg-brand-bg/60 border border-brand-divider/60 p-3 flex flex-col gap-1.5">
-							<div class="flex items-center justify-between gap-2 text-sm">
-								<span class="min-w-0 truncate font-semibold text-brand-text">{g.icon} {g.name}</span>
-								<span class="text-xs font-bold text-[#7fb2f0] shrink-0 tabular-nums">{Math.round(g.sharePct)}%</span>
-							</div>
-							<p class="text-base font-black text-brand-text tabular-nums">{formatCOP(g.total)}</p>
-							<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden">
-								<div class="h-full rounded-full bg-[#3987e5]" style="width: {Math.min(100, g.sharePct)}%"></div>
-							</div>
-							{#if g.monthTotal > 0}
-								<p class="text-[11px] text-[#7fb2f0] tabular-nums">+{formatCOP(g.monthTotal)} en {MONTHS[month].toLowerCase()}</p>
-							{/if}
-							{#if g.subs.length > 0}
-								<ul class="mt-1 pt-2 border-t border-brand-divider/50 space-y-1">
-									{#each g.subs as sub (sub.name)}
-										<li class="flex items-center justify-between gap-2 text-[11px]">
-											<span class="text-brand-text-muted truncate">{sub.name}</span>
-											<span class="text-brand-text font-semibold tabular-nums shrink-0">{formatCOP(sub.total)}</span>
-										</li>
+				{#if savingsSummary.groups.length > 0}
+					<ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+						{#each savingsSummary.groups as g (g.key)}
+							<li class="rounded-xl bg-brand-bg/60 border border-brand-divider/60 p-3 flex flex-col gap-1.5">
+								<div class="flex items-center justify-between gap-2 text-sm">
+									<span class="min-w-0 truncate font-semibold text-brand-text">{g.icon} {g.name}</span>
+									<span class="text-xs font-bold text-[#7fb2f0] shrink-0 tabular-nums">{Math.round(g.sharePct)}%</span>
+								</div>
+								<p class="text-base font-black text-brand-text tabular-nums">{formatCOP(g.total)}</p>
+								<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden">
+									<div class="h-full rounded-full bg-[#3987e5]" style="width: {Math.min(100, g.sharePct)}%"></div>
+								</div>
+								{#if g.monthTotal > 0}
+									<p class="text-[11px] text-[#7fb2f0] tabular-nums">+{formatCOP(g.monthTotal)} en {MONTHS[month].toLowerCase()}</p>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+
+				{#if savingSubs.length > 0}
+					<div class="{savingsSummary.groups.length > 0 ? 'mt-5 pt-4 border-t border-brand-divider/60' : ''}">
+						<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+							<h3 class="text-xs font-bold uppercase tracking-wider text-brand-text-muted">Subcategorías de ahorro</h3>
+							{#if savingSubFilterCats.length > 1}
+								<div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar subcategorías de ahorro por categoría">
+									<button
+										type="button"
+										onclick={() => (savingCatFilter = null)}
+										aria-pressed={activeSavingCatFilter === null}
+										class="px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors {activeSavingCatFilter === null ? 'bg-[#3987e5] text-white border-[#3987e5]' : 'bg-brand-bg/60 text-brand-text-muted border-brand-divider hover:text-brand-text'}"
+									>
+										Todas ({savingSubs.length})
+									</button>
+									{#each savingSubFilterCats as cat (cat.id)}
+										{@const active = activeSavingCatFilter === cat.id}
+										<button
+											type="button"
+											onclick={() => (savingCatFilter = active ? null : cat.id)}
+											aria-pressed={active}
+											class="px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors {active ? 'bg-[#3987e5] text-white border-[#3987e5]' : 'bg-brand-bg/60 text-brand-text-muted border-brand-divider hover:text-brand-text'}"
+										>
+											{cat.icon ?? '🐷'} {cat.name}
+										</button>
 									{/each}
-								</ul>
+								</div>
 							{/if}
-						</li>
-					{/each}
-				</ul>
+						</div>
+						<ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+							{#each filteredSavingSubs as s (s.sub.id)}
+								<li class="rounded-xl bg-brand-bg/60 border border-brand-divider/60 p-3 flex flex-col gap-1.5">
+									<div class="flex items-center justify-between gap-2 text-sm">
+										<span class="min-w-0 truncate text-brand-text">
+											{s.cat.icon ?? '🐷'} <span class="text-brand-text-muted">{s.cat.name} ›</span> {s.sub.name}
+										</span>
+										<span class="text-xs font-bold text-[#7fb2f0] shrink-0 tabular-nums">
+											{s.monthlyGoal > 0 ? `${Math.round(s.goalPct)}%` : `${Math.round(s.sharePct)}%`}
+										</span>
+									</div>
+									<p class="text-sm font-black text-brand-text tabular-nums">{formatCOP(s.total)}</p>
+									<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden">
+										<div
+											class="h-full rounded-full {s.monthlyGoal > 0 && s.goalPct >= 100 ? 'bg-brand-accent' : 'bg-[#3987e5]'}"
+											style="width: {Math.min(100, s.monthlyGoal > 0 ? s.goalPct : s.sharePct)}%"
+										></div>
+									</div>
+									<div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+										{#if s.monthlyGoal > 0}
+											<span class="text-brand-text-muted">{formatCOP(s.monthTotal)} de {formatCOP(s.monthlyGoal)}/mes</span>
+											{#if s.monthTotal >= s.monthlyGoal}
+												<span class="text-brand-accent font-semibold">Meta lograda</span>
+											{:else}
+												<span class="text-brand-text-muted">Faltan {formatCOP(s.monthlyGoal - s.monthTotal)}</span>
+											{/if}
+										{:else}
+											<span class="text-brand-text-muted">Acumulado</span>
+											{#if s.monthTotal > 0}
+												<span class="text-[#7fb2f0]">+{formatCOP(s.monthTotal)} en {MONTHS[month].toLowerCase()}</span>
+											{:else}
+												<span class="text-brand-text-muted">Sin aportes este mes</span>
+											{/if}
+										{/if}
+									</div>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
 			</section>
 		{/if}
 

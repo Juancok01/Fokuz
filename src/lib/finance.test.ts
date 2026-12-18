@@ -18,6 +18,7 @@ import {
 	sumSubcategoryBudgets,
 	summarizeCategoryBudgets,
 	summarizeSavings,
+	summarizeSavingSubcategories,
 	txInRange,
 	validateMixedPayment,
 	type TxType
@@ -143,6 +144,31 @@ describe('totales del mes', () => {
 		expect(res.groups[0].subs).toEqual([{ name: 'CDT Nu', total: 1_500_000, monthTotal: 500_000 }]);
 		expect(res.groups[1].name).toBe('Bolsillo');
 		expect(res.groups[1].total).toBe(500_000);
+	});
+
+	it('lista subcategorías de ahorro con acumulado, mes actual y meta mensual', () => {
+		const cats = [
+			{ id: 1, board_id: 1, name: 'Skandia', type: 'saving' as TxType, color: null, icon: '📈', sort_order: 1 },
+			{ id: 2, board_id: 1, name: 'Mercado', type: 'expense' as TxType, color: null, icon: '🛒', sort_order: 2 }
+		];
+		const subs = [
+			{ id: 10, category_id: 1, name: 'Fondo emergencia', monthly_budget: 1_000_000 },
+			{ id: 11, category_id: 1, name: 'Viaje', monthly_budget: null },
+			{ id: 12, category_id: 2, name: 'D1', monthly_budget: 200_000 }
+		];
+		const txs = [
+			{ type: 'saving' as TxType, amount: 1_500_000, date: '2026-11-10', subcategory_id: 10 },
+			{ type: 'saving' as TxType, amount: 500_000, date: '2026-12-05', subcategory_id: 10 }
+		];
+
+		const res = summarizeSavingSubcategories(txs, cats, subs, '2026-12-01', '2027-01-01');
+		expect(res).toHaveLength(2); // solo subcategorías de categorías tipo saving
+		expect(res[0].sub.name).toBe('Fondo emergencia');
+		expect(res[0].total).toBe(2_000_000);
+		expect(res[0].monthTotal).toBe(500_000);
+		expect(res[0].goalPct).toBe(50);
+		expect(res[1].sub.name).toBe('Viaje');
+		expect(res[1].total).toBe(0);
 	});
 
 	it('filtra por rango [inicio, fin) del mes', () => {

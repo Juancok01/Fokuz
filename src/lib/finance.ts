@@ -351,6 +351,63 @@ export function summarizeSavings(
 	return { total, monthTotal, groups };
 }
 
+export interface SavingSubSummary {
+	sub: FinanceSubcategory;
+	cat: FinanceCategory;
+	total: number;
+	monthTotal: number;
+	sharePct: number;
+	monthlyGoal: number;
+	goalPct: number;
+}
+
+/**
+ * Lista todas las subcategorías de ahorro del tablero con su acumulado total,
+ * lo aportado en el mes seleccionado y el avance frente a su meta mensual (si tiene).
+ */
+export function summarizeSavingSubcategories(
+	allTx: Pick<FinanceTransaction, 'type' | 'amount' | 'date' | 'subcategory_id'>[],
+	categories: FinanceCategory[],
+	subcategories: FinanceSubcategory[],
+	monthStart: string,
+	nextMonthStart: string
+): SavingSubSummary[] {
+	const savingCatMap = new Map(categories.filter((c) => c.type === 'saving').map((c) => [c.id, c]));
+	const totals = new Map<number, { total: number; monthTotal: number }>();
+	let grandTotal = 0;
+
+	for (const t of allTx) {
+		if (t.type !== 'saving' || !t.subcategory_id) continue;
+		const amt = Number(t.amount) || 0;
+		if (amt <= 0) continue;
+		const inMonth = t.date >= monthStart && t.date < nextMonthStart;
+		const entry = totals.get(t.subcategory_id) ?? { total: 0, monthTotal: 0 };
+		entry.total += amt;
+		if (inMonth) entry.monthTotal += amt;
+		totals.set(t.subcategory_id, entry);
+		grandTotal += amt;
+	}
+
+	const rows: SavingSubSummary[] = [];
+	for (const sub of subcategories) {
+		const cat = savingCatMap.get(sub.category_id);
+		if (!cat) continue;
+		const entry = totals.get(sub.id) ?? { total: 0, monthTotal: 0 };
+		const monthlyGoal = Number(sub.monthly_budget ?? 0) > 0 ? Number(sub.monthly_budget) : 0;
+		rows.push({
+			sub,
+			cat,
+			total: entry.total,
+			monthTotal: entry.monthTotal,
+			sharePct: grandTotal > 0 ? (entry.total / grandTotal) * 100 : 0,
+			monthlyGoal,
+			goalPct: monthlyGoal > 0 ? (entry.monthTotal / monthlyGoal) * 100 : 0
+		});
+	}
+
+	return rows.sort((a, b) => b.total - a.total || a.sub.name.localeCompare(b.sub.name, 'es'));
+}
+
 // ---------------------------------------------------------------------------
 // Cuentas y validación de saldo / pago mixto
 // ---------------------------------------------------------------------------
