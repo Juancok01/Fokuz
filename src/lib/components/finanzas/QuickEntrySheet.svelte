@@ -32,7 +32,8 @@
 		initialType = 'expense',
 		transaction = null,
 		onclose,
-		onsaved
+		onsaved,
+		onmanageaccounts
 	}: {
 		open: boolean;
 		boardId: number;
@@ -49,6 +50,7 @@
 		onclose: () => void;
 		/** fecha del movimiento guardado (null si se eliminó); keepOpen = "guardar y registrar otro" */
 		onsaved: (date: string | null, keepOpen?: boolean) => void;
+		onmanageaccounts?: () => void;
 	} = $props();
 
 	const METHOD_KEY = 'fokuz:last-payment-method';
@@ -104,7 +106,8 @@
 			: ({ ok: true } as const)
 	);
 
-	const fundsBlocked = $derived(mixedMode ? !mixedCheck.ok : !fundsCheck.ok);
+	const needsAccount = $derived(accounts.length > 0 && !mixedMode && accountId === '');
+	const fundsBlocked = $derived(needsAccount || (mixedMode ? !mixedCheck.ok : !fundsCheck.ok));
 
 	const typeCategories = $derived(
 		categories
@@ -181,7 +184,11 @@
 			}
 			method = PAYMENT_METHODS.some((m) => m.id === last) ? (last as PaymentMethod) : '';
 			const accNum = lastAcc ? Number(lastAcc) : NaN;
-			accountId = accounts.some((a) => a.id === accNum) ? accNum : '';
+			accountId = accounts.some((a) => a.id === accNum)
+				? accNum
+				: accounts.length === 1
+					? accounts[0].id
+					: '';
 		}
 		// En computador se enfoca el monto para escribir de una vez. En el celular no, para que el
 		// teclado no tape las categorías ni el botón de guardar: se toca el monto cuando se quiera.
@@ -280,6 +287,10 @@
 		}
 		if (!date) {
 			errorMsg = 'Elige una fecha.';
+			return;
+		}
+		if (needsAccount) {
+			errorMsg = type === 'income' ? 'Elige a qué cuenta entra el dinero.' : 'Elige de qué cuenta sale el dinero.';
 			return;
 		}
 		if (mixedMode) {
@@ -532,38 +543,46 @@
 						{/if}
 					</div>
 
-					{#if accounts.length > 0}
-						<div>
-							<div class="flex items-center justify-between mb-2">
-								<p class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase">
-									{type === 'income' ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?'}
-								</p>
-								{#if canUseMixed}
-									<button
-										type="button"
-										onclick={() => (mixedMode ? disableMixedPayment() : enableMixedPayment())}
-										class="text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors {mixedMode ? 'bg-brand-accent text-brand-bg border-brand-accent' : 'text-brand-accent border-brand-accent/40 bg-brand-accent/10'}"
-									>
-										<Split class="w-3 h-3" /> {mixedMode ? '1 cuenta' : 'Pago mixto'}
+					<div>
+						<div class="flex items-center justify-between mb-2">
+							<p class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase">
+								{type === 'income' ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?'}
+								{#if accounts.length > 0}<span class="text-red-400">*</span>{/if}
+							</p>
+							{#if canUseMixed}
+								<button
+									type="button"
+									onclick={() => (mixedMode ? disableMixedPayment() : enableMixedPayment())}
+									class="text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors {mixedMode ? 'bg-brand-accent text-brand-bg border-brand-accent' : 'text-brand-accent border-brand-accent/40 bg-brand-accent/10'}"
+								>
+									<Split class="w-3 h-3" /> {mixedMode ? '1 cuenta' : 'Pago mixto'}
+								</button>
+							{/if}
+						</div>
+						{#if accounts.length === 0}
+							<div class="rounded-xl bg-brand-bg border border-dashed border-brand-divider p-3 flex items-center justify-between gap-2">
+								<span class="text-xs text-brand-text-muted">Crea tus cuentas (Nequi, Efectivo…) para controlar el saldo.</span>
+								{#if onmanageaccounts}
+									<button type="button" onclick={onmanageaccounts} class="shrink-0 px-3 py-1.5 rounded-lg bg-brand-accent text-brand-bg text-xs font-bold">
+										+ Crear
 									</button>
 								{/if}
 							</div>
-							{#if !mixedMode}
-								<div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
-									{#each accounts as acc (acc.id)}
-										{@const meta = accountTypeMeta(acc.type)}
-										{@const avail = balanceOfAccount(acc)}
-										{@render chip(
-											accountId === acc.id,
-											`${meta.icon} ${acc.name} · ${formatCOP(avail)}`,
-											() => selectAccount(accountId === acc.id ? '' : acc.id),
-											type
-										)}
-									{/each}
-								</div>
-							{/if}
-						</div>
-					{/if}
+						{:else if !mixedMode}
+							<div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
+								{#each accounts as acc (acc.id)}
+									{@const meta = accountTypeMeta(acc.type)}
+									{@const avail = balanceOfAccount(acc)}
+									{@render chip(
+										accountId === acc.id,
+										`${meta.icon} ${acc.name} · ${formatCOP(avail)}`,
+										() => selectAccount(acc.id),
+										type
+									)}
+								{/each}
+							</div>
+						{/if}
+					</div>
 
 					{#if !mixedMode}
 						<div>
@@ -656,39 +675,48 @@
 						/>
 					</div>
 
-					{#if accounts.length > 0}
-						<div class="col-span-2">
-							<div class="flex items-center justify-between mb-2">
-								<label for="tx-account" class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase">
-									{type === 'income' ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?'}
-								</label>
-								{#if canUseMixed}
-									<button
-										type="button"
-										onclick={() => (mixedMode ? disableMixedPayment() : enableMixedPayment())}
-										class="text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors {mixedMode ? 'bg-brand-accent text-brand-bg border-brand-accent' : 'text-brand-accent border-brand-accent/40 bg-brand-accent/10 hover:bg-brand-accent/20'}"
-									>
-										<Split class="w-3 h-3" /> {mixedMode ? 'Usar una sola cuenta' : 'Pago mixto'}
+					<div class="col-span-2">
+						<div class="flex items-center justify-between mb-2">
+							<label for="tx-account" class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase">
+								{type === 'income' ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?'}
+								{#if accounts.length > 0}<span class="text-red-400">*</span>{/if}
+							</label>
+							{#if canUseMixed}
+								<button
+									type="button"
+									onclick={() => (mixedMode ? disableMixedPayment() : enableMixedPayment())}
+									class="text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors {mixedMode ? 'bg-brand-accent text-brand-bg border-brand-accent' : 'text-brand-accent border-brand-accent/40 bg-brand-accent/10 hover:bg-brand-accent/20'}"
+								>
+									<Split class="w-3 h-3" /> {mixedMode ? 'Usar una sola cuenta' : 'Pago mixto'}
+								</button>
+							{/if}
+						</div>
+						{#if accounts.length === 0}
+							<div class="rounded-xl bg-brand-bg border border-dashed border-brand-divider px-3.5 py-2.5 flex items-center justify-between gap-3">
+								<span class="text-xs text-brand-text-muted">Aún no has creado cuentas (ej. Nequi, Bancolombia, Efectivo) para elegir de dónde sale el dinero.</span>
+								{#if onmanageaccounts}
+									<button type="button" onclick={onmanageaccounts} class="shrink-0 px-3 py-1.5 rounded-lg bg-brand-accent text-brand-bg text-xs font-bold hover:brightness-105">
+										+ Crear cuentas
 									</button>
 								{/if}
 							</div>
-							{#if !mixedMode}
-								<select
-									id="tx-account"
-									value={accountId}
-									onchange={(e) => selectAccount(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))}
-									class="w-full bg-brand-bg border border-brand-divider rounded-xl px-3 py-3 text-sm text-brand-text focus:outline-none focus:border-brand-accent [color-scheme:dark]"
-								>
-									<option value="">Sin cuenta específica</option>
-									{#each accounts as acc (acc.id)}
-										{@const meta = accountTypeMeta(acc.type)}
-										{@const avail = balanceOfAccount(acc)}
-										<option value={acc.id}>{meta.icon} {acc.name} · disponible {formatCOP(avail)}</option>
-									{/each}
-								</select>
-							{/if}
-						</div>
-					{/if}
+						{:else if !mixedMode}
+							<select
+								id="tx-account"
+								value={accountId}
+								required
+								onchange={(e) => selectAccount(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))}
+								class="w-full bg-brand-bg border {needsAccount ? 'border-amber-400/60' : 'border-brand-divider'} rounded-xl px-3 py-3 text-sm text-brand-text focus:outline-none focus:border-brand-accent [color-scheme:dark]"
+							>
+								<option value="">Elige una cuenta (obligatorio)…</option>
+								{#each accounts as acc (acc.id)}
+									{@const meta = accountTypeMeta(acc.type)}
+									{@const avail = balanceOfAccount(acc)}
+									<option value={acc.id}>{meta.icon} {acc.name} · disponible {formatCOP(avail)}</option>
+								{/each}
+							</select>
+						{/if}
+					</div>
 
 					{#if typeCategories.length === 0}
 						<p class="col-span-2 text-xs text-brand-text-muted">Aún no hay categorías de {typeLabel}. Créalas desde ⋮ → Categorías.</p>

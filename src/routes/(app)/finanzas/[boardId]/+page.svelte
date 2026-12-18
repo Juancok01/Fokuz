@@ -1293,6 +1293,7 @@
 		transaction={editingTx}
 		onclose={() => { entryOpen = false; editingTx = null; }}
 		onsaved={onEntrySaved}
+		onmanageaccounts={() => { entryOpen = false; accountsOpen = true; }}
 	/>
 
 	<AccountsSheet
