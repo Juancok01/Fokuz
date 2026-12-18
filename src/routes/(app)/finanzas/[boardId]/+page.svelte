@@ -188,6 +188,26 @@
 	// ---------- Ahorros apartados (acumulado histórico por categoría) ----------
 	const savingsSummary = $derived(summarizeSavings(transactions, categories, subcategories, monthStart, nextMonthStart));
 
+	// ---------- Cuentas y billeteras (¿dónde está la plata?) ----------
+	const accountsSummary = $derived.by(() => {
+		const rows = accounts.map((acc) => ({
+			acc,
+			meta: accountTypeMeta(acc.type),
+			balance: accountBalance(acc, transactions)
+		}));
+		const positiveTotal = rows.reduce((s, r) => s + (r.acc.type !== 'credit_card' && r.balance > 0 ? r.balance : 0), 0);
+		const total = rows.reduce((s, r) => s + (r.acc.type !== 'credit_card' ? r.balance : 0), 0);
+		return {
+			total,
+			rows: rows
+				.map((r) => ({
+					...r,
+					sharePct: r.acc.type !== 'credit_card' && positiveTotal > 0 && r.balance > 0 ? (r.balance / positiveTotal) * 100 : 0
+				}))
+				.sort((a, b) => b.balance - a.balance)
+		};
+	});
+
 	// ---------- Presupuestos por categoría y subcategoría ----------
 	const catBudgets = $derived(summarizeCategoryBudgets(categories, subcategories, monthTx));
 	const catBudgetsOver = $derived(catBudgets.filter((b) => b.tone === 'critical').length);
@@ -851,30 +871,60 @@
 			</article>
 		</section>
 
-		<!-- Cuentas y billeteras -->
-		{#if accounts.length > 0}
-			<section class="order-1 rounded-2xl border border-brand-divider bg-brand-surface px-4 py-3 flex flex-wrap items-center gap-2">
-				<span class="text-[11px] font-bold uppercase tracking-wider text-brand-text-muted flex items-center gap-1.5 mr-1">
-					<Wallet class="w-3.5 h-3.5 text-brand-accent" /> Cuentas
-				</span>
-				{#each accounts as acc (acc.id)}
-					{@const meta = accountTypeMeta(acc.type)}
-					{@const bal = accountBalance(acc, transactions)}
-					<span class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-brand-bg border border-brand-divider/80">
-						<span>{meta.icon}</span>
-						<span class="font-semibold text-brand-text">{acc.name}</span>
-						<span class="font-bold tabular-nums {bal < 0 ? 'text-red-400' : 'text-brand-accent'}">{formatCOP(bal)}</span>
-					</span>
-				{/each}
-				<button
-					type="button"
-					onclick={() => (accountsOpen = true)}
-					class="ml-auto text-xs font-bold text-brand-accent hover:underline"
-				>
-					Gestionar
-				</button>
-			</section>
-		{/if}
+		<!-- ¿Dónde está tu plata? (Cuentas y billeteras) -->
+		<section class="order-1 rounded-2xl border border-brand-divider bg-brand-surface p-4 sm:p-5">
+			<div class="flex flex-wrap items-center justify-between gap-3 {accountsSummary.rows.length > 0 ? 'mb-4' : ''}">
+				<div>
+					<h2 class="flex items-center gap-2 text-sm font-bold text-brand-text">
+						<Wallet class="w-4 h-4 text-brand-accent" /> ¿Dónde está tu plata?
+					</h2>
+					<p class="text-xs text-brand-text-muted mt-0.5">
+						{#if accountsSummary.rows.length > 0}
+							Saldo disponible en cada cuenta o billetera
+						{:else}
+							Agrega tus cuentas (ej. Nequi, Bancolombia, Efectivo) para ver cuánto tienes en cada una
+						{/if}
+					</p>
+				</div>
+				<div class="flex items-center gap-3">
+					{#if accountsSummary.rows.length > 0}
+						<span class="text-lg sm:text-xl font-black tabular-nums {accountsSummary.total < 0 ? 'text-red-400' : 'text-brand-accent'}">
+							{formatCOP(accountsSummary.total)}
+						</span>
+					{/if}
+					<button
+						type="button"
+						onclick={() => (accountsOpen = true)}
+						class="px-3 py-1.5 rounded-xl text-xs font-bold bg-brand-accent/15 text-brand-accent border border-brand-accent/30 hover:bg-brand-accent/25 transition-colors flex items-center gap-1"
+					>
+						<Plus class="w-3.5 h-3.5" /> {accountsSummary.rows.length > 0 ? 'Gestionar' : 'Agregar cuenta'}
+					</button>
+				</div>
+			</div>
+			{#if accountsSummary.rows.length > 0}
+				<ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+					{#each accountsSummary.rows as item (item.acc.id)}
+						<li class="rounded-xl bg-brand-bg/60 border border-brand-divider/60 p-3 flex flex-col gap-1.5">
+							<div class="flex items-center justify-between gap-2 text-sm">
+								<span class="min-w-0 truncate font-semibold text-brand-text">{item.meta.icon} {item.acc.name}</span>
+								{#if item.acc.type === 'credit_card'}
+									<span class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-brand-surface border border-brand-divider text-brand-text-muted shrink-0">Crédito</span>
+								{:else}
+									<span class="text-xs font-bold text-brand-accent shrink-0 tabular-nums">{Math.round(item.sharePct)}%</span>
+								{/if}
+							</div>
+							<p class="text-base font-black tabular-nums {item.balance < 0 ? 'text-red-400' : 'text-brand-text'}">{formatCOP(item.balance)}</p>
+							{#if item.acc.type !== 'credit_card'}
+								<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden">
+									<div class="h-full rounded-full bg-brand-accent" style="width: {Math.min(100, item.sharePct)}%"></div>
+								</div>
+							{/if}
+							<p class="text-[11px] text-brand-text-muted">{item.meta.label}</p>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</section>
 
 		<!-- Gráficas -->
 		<section class="order-3 lg:order-2 grid grid-cols-1 lg:grid-cols-3 gap-3">
