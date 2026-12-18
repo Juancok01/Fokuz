@@ -2,6 +2,15 @@
 
 export type TxType = 'income' | 'expense' | 'saving';
 export type PaymentMethod = 'efectivo' | 'digital' | 'tarjeta';
+export type AccountType = 'cash' | 'bank' | 'digital' | 'credit_card';
+
+export interface FinanceAccount {
+	id: number;
+	board_id: number;
+	name: string;
+	type: AccountType;
+	initial_balance: number;
+}
 
 export interface FinanceBoard {
 	id: number;
@@ -40,6 +49,7 @@ export interface FinanceSubcategory {
 export interface FinanceTransaction {
 	id: number;
 	board_id: number;
+	account_id?: number | null;
 	category_id: number | null;
 	subcategory_id: number | null;
 	amount: number;
@@ -65,6 +75,16 @@ export const PAYMENT_METHODS: { id: PaymentMethod; label: string; icon: string }
 	{ id: 'digital', label: 'Digital', icon: '📱' },
 	{ id: 'tarjeta', label: 'Tarjeta', icon: '💳' }
 ];
+
+export const ACCOUNT_TYPES: { id: AccountType; label: string; icon: string; paymentMethod: PaymentMethod }[] = [
+	{ id: 'digital', label: 'Billetera digital', icon: '📱', paymentMethod: 'digital' },
+	{ id: 'bank', label: 'Cuenta bancaria', icon: '🏦', paymentMethod: 'digital' },
+	{ id: 'cash', label: 'Efectivo', icon: '💵', paymentMethod: 'efectivo' },
+	{ id: 'credit_card', label: 'Tarjeta de crédito', icon: '💳', paymentMethod: 'tarjeta' }
+];
+
+export const accountTypeMeta = (type: string) =>
+	ACCOUNT_TYPES.find((t) => t.id === type) ?? ACCOUNT_TYPES[0];
 
 export const DEFAULT_SAVING_CATEGORIES: { name: string; type: TxType; icon: string }[] = [
 	{ name: 'Fondo de emergencia', type: 'saving', icon: '🛟' },
@@ -329,6 +349,90 @@ export function summarizeSavings(
 		.sort((a, b) => b.total - a.total);
 
 	return { total, monthTotal, groups };
+}
+
+// ---------------------------------------------------------------------------
+// Cuentas y validación de saldo / pago mixto
+// ---------------------------------------------------------------------------
+
+type AccountTxLike = Pick<FinanceTransaction, 'type' | 'amount' | 'account_id'> & { id?: number };
+
+/** Saldo actual de una cuenta = saldo inicial + ingresos − gastos − ahorros asignados a ella. */
+export function accountBalance(
+	account: Pick<FinanceAccount, 'id' | 'initial_balance'>,
+	transactions: AccountTxLike[],
+	excludeTxId?: number
+): number {
+	let total = Number(account.initial_balance ?? 0) || 0;
+	for (const t of transactions) {
+		if (t.account_id !== account.id) continue;
+		if (excludeTxId !== undefined && t.id === excludeTxId) continue;
+		total += signedAmount(t);
+	}
+	return total;
+}
+
+/** Verifica si una cuenta cubre un egreso (gasto o ahorro). Las tarjetas de crédito no se bloquean. */
+export function checkAccountFunds(
+	account: Pick<FinanceAccount, 'type'> | null | undefined,
+	available: number,
+	amount: number
+): { ok: true } | { ok: false; shortfall: number } {
+	if (!account || account.type === 'credit_card' || amount <= 0) return { ok: true };
+	if (amount <= available) return { ok: true };
+	return { ok: false, shortfall: amount - available };
+}
+
+export interface PaymentSplit {
+	accountId: number | '';
+	amount: number;
+}
+
+/** Valida un pago mixto: al menos 2 cuentas distintas, suma exacta y saldo suficiente en cada una. */
+export function validateMixedPayment(
+	splits: PaymentSplit[],
+	totalAmount: number,
+	accounts: Pick<FinanceAccount, 'id' | 'name' | 'type' | 'initial_balance'>[],
+	transactions: AccountTxLike[],
+	excludeTxId?: number
+): { ok: true } | { ok: false; error: string } {
+	if (totalAmount <= 0) return { ok: false, error: 'Escribe un monto mayor a 0.' };
+	if (splits.length < 2) return { ok: false, error: 'Un pago mixto requiere al menos 2 cuentas.' };
+
+	const seen = new Set<number>();
+	let sum = 0;
+
+	for (const s of splits) {
+		if (s.accountId === '') return { ok: false, error: 'Elige una cuenta en cada parte del pago.' };
+		if (seen.has(s.accountId)) return { ok: false, error: 'No repitas la misma cuenta en el pago mixto.' };
+		seen.add(s.accountId);
+		if (s.amount <= 0) return { ok: false, error: 'Cada parte del pago debe ser mayor a 0.' };
+
+		const acc = accounts.find((a) => a.id === s.accountId);
+		if (!acc) return { ok: false, error: 'Una de las cuentas seleccionadas ya no existe.' };
+		const avail = accountBalance(acc, transactions, excludeTxId);
+		const check = checkAccountFunds(acc, avail, s.amount);
+		if (!check.ok) {
+			return {
+				ok: false,
+				error: `En ${acc.name} solo tienes ${formatCOP(avail)} disponibles (te faltan ${formatCOP(check.shortfall)}).`
+			};
+		}
+		sum += s.amount;
+	}
+
+	if (sum !== totalAmount) {
+		const diff = totalAmount - sum;
+		return {
+			ok: false,
+			error:
+				diff > 0
+					? `Faltan ${formatCOP(diff)} por asignar entre las cuentas.`
+					: `La suma supera el total del gasto por ${formatCOP(-diff)}.`
+		};
+	}
+
+	return { ok: true };
 }
 
 /**

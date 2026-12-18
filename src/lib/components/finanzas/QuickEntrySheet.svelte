@@ -1,13 +1,19 @@
 <script lang="ts">
-	import { X, PlusCircle, Check, Trash2, ArrowUpRight, ArrowDownLeft, PiggyBank } from '@lucide/svelte';
+	import { X, PlusCircle, Check, Trash2, ArrowUpRight, ArrowDownLeft, PiggyBank, Split, Plus } from '@lucide/svelte';
 	import { supabase } from '$lib/supabaseClient';
 	import {
 		PAYMENT_METHODS,
+		accountBalance,
+		accountTypeMeta,
 		addDaysISO,
+		checkAccountFunds,
 		dayLabel,
+		digitsOnly,
 		formatCOP,
 		formatDigits,
 		todayISO,
+		validateMixedPayment,
+		type FinanceAccount,
 		type FinanceCategory,
 		type FinanceSubcategory,
 		type FinanceTransaction,
@@ -20,6 +26,7 @@
 		boardId,
 		categories = [],
 		subcategories = [],
+		accounts = [],
 		transactions = [],
 		usage = {},
 		initialType = 'expense',
@@ -31,7 +38,8 @@
 		boardId: number;
 		categories: FinanceCategory[];
 		subcategories?: FinanceSubcategory[];
-		/** movimientos del tablero, para mostrar cuánto queda del presupuesto */
+		accounts?: FinanceAccount[];
+		/** movimientos del tablero, para mostrar cuánto queda del presupuesto y saldo por cuenta */
 		transactions?: FinanceTransaction[];
 		/** veces que se ha usado cada categoría, para mostrar primero las más usadas */
 		usage?: Record<number, number>;
@@ -56,6 +64,9 @@
 	let digits = $state('');
 	let categoryId = $state<number | ''>('');
 	let subcategoryId = $state<number | ''>('');
+	let accountId = $state<number | ''>('');
+	let mixedMode = $state(false);
+	let splits = $state<{ accountId: number | ''; digits: string }[]>([]);
 	let method = $state<PaymentMethod | ''>('');
 	let date = $state(todayISO());
 	let note = $state('');
@@ -69,6 +80,31 @@
 
 	const isEdit = $derived(!!transaction);
 	const amount = $derived(Number(digits || 0));
+	const canUseMixed = $derived(type === 'expense' && !isEdit && accounts.length >= 2);
+
+	const balanceOfAccount = (acc: FinanceAccount) => accountBalance(acc, transactions, transaction?.id);
+	const selectedAccount = $derived(accountId === '' ? null : (accounts.find((a) => a.id === accountId) ?? null));
+	const selectedAvailable = $derived(selectedAccount ? balanceOfAccount(selectedAccount) : 0);
+
+	const fundsCheck = $derived(
+		(type === 'expense' || type === 'saving') && !mixedMode
+			? checkAccountFunds(selectedAccount, selectedAvailable, amount)
+			: ({ ok: true } as const)
+	);
+
+	const mixedCheck = $derived(
+		mixedMode
+			? validateMixedPayment(
+					splits.map((s) => ({ accountId: s.accountId, amount: Number(s.digits || 0) })),
+					amount,
+					accounts,
+					transactions,
+					transaction?.id
+				)
+			: ({ ok: true } as const)
+	);
+
+	const fundsBlocked = $derived(mixedMode ? !mixedCheck.ok : !fundsCheck.ok);
 
 	const typeCategories = $derived(
 		categories
@@ -122,6 +158,8 @@
 		digits = tx ? String(Math.round(Number(tx.amount))) : '';
 		categoryId = tx?.category_id ?? '';
 		subcategoryId = tx?.subcategory_id ?? '';
+		mixedMode = false;
+		splits = [];
 		date = tx?.date ?? todayISO();
 		note = tx?.description ?? '';
 		confirmDelete = false;
@@ -131,14 +169,19 @@
 		showDatePicker = !!tx && tx.date !== todayISO() && tx.date !== addDaysISO(todayISO(), -1);
 		if (tx) {
 			method = tx.payment_method ?? '';
+			accountId = tx.account_id ?? '';
 		} else {
 			let last: string | null = null;
+			let lastAcc: string | null = null;
 			try {
 				last = localStorage.getItem(METHOD_KEY);
+				lastAcc = localStorage.getItem(`fokuz:last-account:${boardId}`);
 			} catch {
 				/* sin almacenamiento */
 			}
 			method = PAYMENT_METHODS.some((m) => m.id === last) ? (last as PaymentMethod) : '';
+			const accNum = lastAcc ? Number(lastAcc) : NaN;
+			accountId = accounts.some((a) => a.id === accNum) ? accNum : '';
 		}
 		// En computador se enfoca el monto para escribir de una vez. En el celular no, para que el
 		// teclado no tape las categorías ni el botón de guardar: se toca el monto cuando se quiera.
@@ -148,10 +191,72 @@
 	function setType(next: TxType) {
 		if (next === type) return;
 		type = next;
+		if (next !== 'expense') {
+			mixedMode = false;
+			splits = [];
+		}
 		if (categoryId !== '' && !categories.some((c) => c.id === categoryId && c.type === next)) {
 			categoryId = '';
 			subcategoryId = '';
 		}
+	}
+
+	function selectAccount(id: number | '') {
+		accountId = id;
+		if (id !== '') {
+			const acc = accounts.find((a) => a.id === id);
+			if (acc) method = accountTypeMeta(acc.type).paymentMethod;
+		}
+		errorMsg = '';
+	}
+
+	function enableMixedPayment() {
+		if (!canUseMixed) return;
+		mixedMode = true;
+		const first = selectedAccount ?? accounts[0];
+		const firstAvail = Math.max(0, Math.round(balanceOfAccount(first)));
+		const second =
+			accounts
+				.filter((a) => a.id !== first.id)
+				.sort((a, b) => balanceOfAccount(b) - balanceOfAccount(a))[0] ?? accounts[1];
+
+		if (amount > 0 && first.type !== 'credit_card' && firstAvail > 0 && firstAvail < amount) {
+			splits = [
+				{ accountId: first.id, digits: String(firstAvail) },
+				{ accountId: second.id, digits: String(amount - firstAvail) }
+			];
+		} else {
+			splits = [
+				{ accountId: first.id, digits: '' },
+				{ accountId: second.id, digits: '' }
+			];
+		}
+		errorMsg = '';
+	}
+
+	function disableMixedPayment() {
+		mixedMode = false;
+		splits = [];
+		errorMsg = '';
+	}
+
+	function addSplitRow() {
+		const used = new Set(splits.map((s) => s.accountId));
+		const nextAcc = accounts.find((a) => !used.has(a.id));
+		splits = [...splits, { accountId: nextAcc?.id ?? '', digits: '' }];
+	}
+
+	function removeSplitRow(index: number) {
+		if (splits.length <= 2) return;
+		splits = splits.filter((_, i) => i !== index);
+	}
+
+	function onSplitDigitsInput(index: number, e: Event) {
+		const el = e.currentTarget as HTMLInputElement;
+		const d = digitsOnly(el.value, MAX_DIGITS);
+		el.value = d ? formatDigits(d) : '';
+		splits[index].digits = d;
+		errorMsg = '';
 	}
 
 	function onCategoryChange() {
@@ -177,23 +282,57 @@
 			errorMsg = 'Elige una fecha.';
 			return;
 		}
+		if (mixedMode) {
+			if (!mixedCheck.ok) {
+				errorMsg = mixedCheck.error;
+				return;
+			}
+		} else if (!fundsCheck.ok && selectedAccount) {
+			errorMsg = `En ${selectedAccount.name} solo tienes ${formatCOP(selectedAvailable)} disponibles (te faltan ${formatCOP(fundsCheck.shortfall)}).`;
+			return;
+		}
+
 		saving = true;
 		errorMsg = '';
 
-		const payload = {
-			board_id: boardId,
-			type,
-			amount,
-			category_id: categoryId === '' ? null : categoryId,
-			subcategory_id: subcategoryId === '' ? null : subcategoryId,
-			payment_method: method === '' ? null : method,
-			date,
-			description: note.trim() || null
-		};
+		let error: { message: string } | null = null;
 
-		const { error } = transaction
-			? await supabase.from('finance_transactions').update(payload).eq('id', transaction.id)
-			: await supabase.from('finance_transactions').insert(payload);
+		if (mixedMode) {
+			const baseNote = note.trim();
+			const rows = splits.map((s) => {
+				const acc = accounts.find((a) => a.id === s.accountId);
+				return {
+					board_id: boardId,
+					type,
+					amount: Number(s.digits),
+					account_id: s.accountId === '' ? null : s.accountId,
+					category_id: categoryId === '' ? null : categoryId,
+					subcategory_id: subcategoryId === '' ? null : subcategoryId,
+					payment_method: acc ? accountTypeMeta(acc.type).paymentMethod : (method === '' ? null : method),
+					date,
+					description: baseNote ? `${baseNote} (pago mixto)` : 'Pago mixto'
+				};
+			});
+			const res = await supabase.from('finance_transactions').insert(rows);
+			error = res.error;
+		} else {
+			const payload = {
+				board_id: boardId,
+				type,
+				amount,
+				account_id: accountId === '' ? null : accountId,
+				category_id: categoryId === '' ? null : categoryId,
+				subcategory_id: subcategoryId === '' ? null : subcategoryId,
+				payment_method: method === '' ? null : method,
+				date,
+				description: note.trim() || null
+			};
+
+			const res = transaction
+				? await supabase.from('finance_transactions').update(payload).eq('id', transaction.id)
+				: await supabase.from('finance_transactions').insert(payload);
+			error = res.error;
+		}
 
 		saving = false;
 		if (error) {
@@ -204,6 +343,7 @@
 		}
 		try {
 			if (method) localStorage.setItem(METHOD_KEY, method);
+			if (!mixedMode && accountId !== '') localStorage.setItem(`fokuz:last-account:${boardId}`, String(accountId));
 		} catch {
 			/* sin almacenamiento */
 		}
@@ -212,11 +352,13 @@
 		submitAgain = false;
 		onsaved(date, again);
 		if (again) {
-			// deja tipo, categoría, método y fecha; limpia monto y nota para el siguiente
+			// deja tipo, categoría, cuenta, método y fecha; limpia monto y nota para el siguiente
 			savedFlash = `✓ ${typeLabel.charAt(0).toUpperCase() + typeLabel.slice(1)} de ${formatCOP(amount)} guardado`;
 			digits = '';
 			note = '';
 			subcategoryId = '';
+			mixedMode = false;
+			splits = [];
 			if (amountInput) amountInput.value = '';
 			amountInput?.focus();
 			setTimeout(() => (savedFlash = ''), 2500);
@@ -390,14 +532,49 @@
 						{/if}
 					</div>
 
-					<div>
-						<p class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase mb-2">Método de pago</p>
-						<div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
-							{#each PAYMENT_METHODS as m}
-								{@render chip(method === m.id, `${m.icon} ${m.label}`, () => (method = method === m.id ? '' : m.id))}
-							{/each}
+					{#if accounts.length > 0}
+						<div>
+							<div class="flex items-center justify-between mb-2">
+								<p class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase">
+									{type === 'income' ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?'}
+								</p>
+								{#if canUseMixed}
+									<button
+										type="button"
+										onclick={() => (mixedMode ? disableMixedPayment() : enableMixedPayment())}
+										class="text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors {mixedMode ? 'bg-brand-accent text-brand-bg border-brand-accent' : 'text-brand-accent border-brand-accent/40 bg-brand-accent/10'}"
+									>
+										<Split class="w-3 h-3" /> {mixedMode ? '1 cuenta' : 'Pago mixto'}
+									</button>
+								{/if}
+							</div>
+							{#if !mixedMode}
+								<div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
+									{#each accounts as acc (acc.id)}
+										{@const meta = accountTypeMeta(acc.type)}
+										{@const avail = balanceOfAccount(acc)}
+										{@render chip(
+											accountId === acc.id,
+											`${meta.icon} ${acc.name} · ${formatCOP(avail)}`,
+											() => selectAccount(accountId === acc.id ? '' : acc.id),
+											type
+										)}
+									{/each}
+								</div>
+							{/if}
 						</div>
-					</div>
+					{/if}
+
+					{#if !mixedMode}
+						<div>
+							<p class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase mb-2">Método de pago</p>
+							<div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
+								{#each PAYMENT_METHODS as m}
+									{@render chip(method === m.id, `${m.icon} ${m.label}`, () => (method = method === m.id ? '' : m.id))}
+								{/each}
+							</div>
+						</div>
+					{/if}
 
 					<input
 						type="text"
@@ -479,10 +656,118 @@
 						/>
 					</div>
 
+					{#if accounts.length > 0}
+						<div class="col-span-2">
+							<div class="flex items-center justify-between mb-2">
+								<label for="tx-account" class="text-[11px] font-bold text-brand-text-muted tracking-wider uppercase">
+									{type === 'income' ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?'}
+								</label>
+								{#if canUseMixed}
+									<button
+										type="button"
+										onclick={() => (mixedMode ? disableMixedPayment() : enableMixedPayment())}
+										class="text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors {mixedMode ? 'bg-brand-accent text-brand-bg border-brand-accent' : 'text-brand-accent border-brand-accent/40 bg-brand-accent/10 hover:bg-brand-accent/20'}"
+									>
+										<Split class="w-3 h-3" /> {mixedMode ? 'Usar una sola cuenta' : 'Pago mixto'}
+									</button>
+								{/if}
+							</div>
+							{#if !mixedMode}
+								<select
+									id="tx-account"
+									value={accountId}
+									onchange={(e) => selectAccount(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))}
+									class="w-full bg-brand-bg border border-brand-divider rounded-xl px-3 py-3 text-sm text-brand-text focus:outline-none focus:border-brand-accent [color-scheme:dark]"
+								>
+									<option value="">Sin cuenta específica</option>
+									{#each accounts as acc (acc.id)}
+										{@const meta = accountTypeMeta(acc.type)}
+										{@const avail = balanceOfAccount(acc)}
+										<option value={acc.id}>{meta.icon} {acc.name} · disponible {formatCOP(avail)}</option>
+									{/each}
+								</select>
+							{/if}
+						</div>
+					{/if}
+
 					{#if typeCategories.length === 0}
 						<p class="col-span-2 text-xs text-brand-text-muted">Aún no hay categorías de {typeLabel}. Créalas desde ⋮ → Categorías.</p>
 					{/if}
 				</div>
+
+				{#if mixedMode}
+					<div class="mt-3 rounded-xl bg-brand-bg border border-brand-divider p-3 space-y-2.5">
+						<div class="flex items-center justify-between text-xs">
+							<span class="font-bold text-brand-text flex items-center gap-1.5">
+								<Split class="w-3.5 h-3.5 text-brand-accent" /> Distribuir entre cuentas
+							</span>
+							<span class="text-brand-text-muted tabular-nums">Total: {formatCOP(amount)}</span>
+						</div>
+						{#each splits as s, i (i)}
+							<div class="flex items-center gap-2">
+								<select
+									value={s.accountId}
+									aria-label="Cuenta {i + 1}"
+									onchange={(e) => {
+										splits[i].accountId = e.currentTarget.value === '' ? '' : Number(e.currentTarget.value);
+										errorMsg = '';
+									}}
+									class="flex-1 min-w-0 bg-brand-surface border border-brand-divider rounded-lg px-2.5 py-2 text-xs text-brand-text focus:outline-none focus:border-brand-accent [color-scheme:dark]"
+								>
+									<option value="">Elige cuenta…</option>
+									{#each accounts as acc (acc.id)}
+										{@const meta = accountTypeMeta(acc.type)}
+										<option value={acc.id}>{meta.icon} {acc.name} ({formatCOP(balanceOfAccount(acc))})</option>
+									{/each}
+								</select>
+								<label class="flex items-center gap-1 bg-brand-surface border border-brand-divider rounded-lg px-2.5 w-32 shrink-0">
+									<span class="text-xs text-brand-text-muted">$</span>
+									<input
+										type="text"
+										inputmode="numeric"
+										value={s.digits ? formatDigits(s.digits) : ''}
+										oninput={(e) => onSplitDigitsInput(i, e)}
+										placeholder="0"
+										aria-label="Monto cuenta {i + 1}"
+										class="w-full min-w-0 bg-transparent py-2 text-xs font-bold text-brand-text tabular-nums focus:outline-none"
+									/>
+								</label>
+								{#if splits.length > 2}
+									<button type="button" onclick={() => removeSplitRow(i)} class="p-1.5 text-brand-text-muted hover:text-red-400" aria-label="Quitar cuenta">
+										<X class="w-3.5 h-3.5" />
+									</button>
+								{/if}
+							</div>
+						{/each}
+						{#if splits.length < accounts.length}
+							<button type="button" onclick={addSplitRow} class="text-xs font-bold text-brand-accent hover:underline flex items-center gap-1">
+								<Plus class="w-3.5 h-3.5" /> Agregar otra cuenta
+							</button>
+						{/if}
+						{#if amount > 0}
+							{#if mixedCheck.ok}
+								<p class="text-xs text-brand-accent font-semibold">✓ Pago mixto cuadrado ({formatCOP(amount)}).</p>
+							{:else}
+								<p class="text-xs text-red-400 font-semibold">⚠ {mixedCheck.error}</p>
+							{/if}
+						{/if}
+					</div>
+				{:else if !fundsCheck.ok && selectedAccount}
+					<div class="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-xs text-red-300 space-y-2">
+						<p>
+							⚠ En <b>{selectedAccount.name}</b> solo tienes <b class="tabular-nums">{formatCOP(selectedAvailable)}</b> disponibles (te faltan <b class="tabular-nums">{formatCOP(fundsCheck.shortfall)}</b>).
+						</p>
+						{#if canUseMixed}
+							<button
+								type="button"
+								onclick={enableMixedPayment}
+								class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-accent text-brand-bg font-bold text-xs hover:brightness-105"
+							>
+								<Split class="w-3.5 h-3.5" /> Dividir en pago mixto
+							</button>
+						{/if}
+					</div>
+				{/if}
 
 				{#if subBudget}
 					<p class="text-xs mt-3 {subBudget.left < 0 ? 'text-red-400' : subBudget.after / subBudget.limit >= 0.85 ? 'text-amber-400' : 'text-brand-text-muted'}">
@@ -518,7 +803,7 @@
 						<button
 							type="submit"
 							onclick={() => (submitAgain = true)}
-							disabled={saving || amount <= 0}
+							disabled={saving || amount <= 0 || fundsBlocked}
 							class="px-3 py-3.5 rounded-xl font-bold text-sm border border-brand-divider text-brand-text bg-brand-bg disabled:opacity-40 whitespace-nowrap"
 							title="Guardar y registrar otro"
 						>
@@ -532,7 +817,7 @@
 					<button
 						type="submit"
 						onclick={() => (submitAgain = false)}
-						disabled={saving || amount <= 0}
+						disabled={saving || amount <= 0 || fundsBlocked}
 						class="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-3.5 sm:py-3 rounded-xl font-bold text-base sm:text-sm disabled:opacity-40 transition-colors {saveClass}"
 					>
 						<Check class="w-5 h-5 sm:w-4 sm:h-4" />

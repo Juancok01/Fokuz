@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	accountBalance,
 	addDaysISO,
 	balanceAt,
 	balanceDeltaPct,
 	budgetTone,
+	checkAccountFunds,
 	digitsOnly,
 	formatCOP,
 	formatDigits,
@@ -17,6 +19,7 @@ import {
 	summarizeCategoryBudgets,
 	summarizeSavings,
 	txInRange,
+	validateMixedPayment,
 	type TxType
 } from './finance';
 
@@ -208,5 +211,76 @@ describe('formato y entrada de montos', () => {
 		expect(addDaysISO('2026-11-30', 1)).toBe('2026-12-01');
 		expect(monthStartISO(2026, 12)).toBe('2027-01-01');
 		expect(monthStartISO(2026, -1)).toBe('2025-12-01');
+	});
+});
+
+describe('cuentas y pago mixto', () => {
+	const nequi = { id: 1, name: 'Nequi', type: 'digital' as const, initial_balance: 50_000 };
+	const efectivo = { id: 2, name: 'Efectivo', type: 'cash' as const, initial_balance: 20_000 };
+	const tc = { id: 3, name: 'Visa', type: 'credit_card' as const, initial_balance: 0 };
+	const txs = [
+		{ id: 10, type: 'expense' as TxType, amount: 3_100, account_id: 1 },
+		{ id: 11, type: 'income' as TxType, amount: 10_000, account_id: 2 }
+	];
+
+	it('calcula saldo disponible de cada cuenta y excluye el movimiento en edición', () => {
+		expect(accountBalance(nequi, txs)).toBe(46_900);
+		expect(accountBalance(nequi, txs, 10)).toBe(50_000);
+		expect(accountBalance(efectivo, txs)).toBe(30_000);
+	});
+
+	it('bloquea gasto si excede saldo disponible, salvo tarjeta de crédito', () => {
+		expect(checkAccountFunds(nequi, 46_900, 50_000)).toEqual({ ok: false, shortfall: 3_100 });
+		expect(checkAccountFunds(nequi, 46_900, 46_900)).toEqual({ ok: true });
+		expect(checkAccountFunds(tc, 0, 500_000)).toEqual({ ok: true });
+	});
+
+	it('valida pago mixto exacto con saldo suficiente en cada cuenta', () => {
+		expect(
+			validateMixedPayment(
+				[
+					{ accountId: 1, amount: 46_900 },
+					{ accountId: 2, amount: 3_100 }
+				],
+				50_000,
+				[nequi, efectivo, tc],
+				txs
+			)
+		).toEqual({ ok: true });
+	});
+
+	it('rechaza pago mixto si una cuenta no alcanza, falta monto o se repite cuenta', () => {
+		const over = validateMixedPayment(
+			[
+				{ accountId: 1, amount: 48_000 },
+				{ accountId: 2, amount: 2_000 }
+			],
+			50_000,
+			[nequi, efectivo],
+			txs
+		);
+		expect(over.ok).toBe(false);
+
+		const mismatch = validateMixedPayment(
+			[
+				{ accountId: 1, amount: 40_000 },
+				{ accountId: 2, amount: 5_000 }
+			],
+			50_000,
+			[nequi, efectivo],
+			txs
+		);
+		expect(mismatch.ok).toBe(false);
+
+		const dup = validateMixedPayment(
+			[
+				{ accountId: 1, amount: 25_000 },
+				{ accountId: 1, amount: 25_000 }
+			],
+			50_000,
+			[nequi, efectivo],
+			txs
+		);
+		expect(dup.ok).toBe(false);
 	});
 });

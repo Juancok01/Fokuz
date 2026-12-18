@@ -25,13 +25,15 @@
 		CircleCheck,
 		CircleAlert,
 		Search,
-		Target
+		Target,
+		Wallet
 	} from '@lucide/svelte';
 	import { supabase } from '$lib/supabaseClient';
 	import { downloadXlsx, type CellValue } from '$lib/xlsx';
 	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import QuickEntrySheet from '$lib/components/finanzas/QuickEntrySheet.svelte';
 	import CategoriesSheet from '$lib/components/finanzas/CategoriesSheet.svelte';
+	import AccountsSheet from '$lib/components/finanzas/AccountsSheet.svelte';
 	import BoardFormSheet from '$lib/components/finanzas/BoardFormSheet.svelte';
 	import BudgetSheet from '$lib/components/finanzas/BudgetSheet.svelte';
 	import WeeklyFlowChart from '$lib/components/finanzas/WeeklyFlowChart.svelte';
@@ -47,12 +49,15 @@
 		monthStartISO,
 		todayISO,
 		type BoardMember,
+		type FinanceAccount,
 		type FinanceCategory,
 		type FinanceSubcategory,
 		type FinanceTransaction,
 		type SpendSlice,
 		type TxType,
 		type WeekBucket,
+		accountBalance,
+		accountTypeMeta,
 		balanceAt,
 		signedAmount,
 		balanceDeltaPct,
@@ -84,6 +89,7 @@
 	let board = $state<Board | null>(null);
 	let categories = $state<FinanceCategory[]>([]);
 	let subcategories = $state<FinanceSubcategory[]>([]);
+	let accounts = $state<FinanceAccount[]>([]);
 	let transactions = $state<FinanceTransaction[]>([]);
 	let members = $state<BoardMember[]>([]);
 	let myId = $state<string | null>(null);
@@ -107,6 +113,7 @@
 	let editingTx = $state<FinanceTransaction | null>(null);
 	let txToDelete = $state<FinanceTransaction | null>(null);
 	let categoriesOpen = $state(false);
+	let accountsOpen = $state(false);
 	let boardFormOpen = $state(false);
 	let budgetOpen = $state(false);
 	let menuOpen = $state(false);
@@ -120,6 +127,7 @@
 	const isShared = $derived(members.length > 1);
 	const catMap = $derived(new Map(categories.map((c) => [c.id, c])));
 	const subMap = $derived(new Map(subcategories.map((s) => [s.id, s])));
+	const accMap = $derived(new Map(accounts.map((a) => [a.id, a])));
 	const memberMap = $derived(new Map(members.map((m) => [m.user_id, m])));
 	const methodMap = new Map(PAYMENT_METHODS.map((m) => [m.id, m]));
 
@@ -382,9 +390,19 @@
 			return;
 		}
 		board = { monthly_budget: 0, savings_goal_pct: 20, ...(res.data as any) } as Board;
-		await Promise.all([loadCategories(), loadTransactions(), loadMembers()]);
+		await Promise.all([loadCategories(), loadAccounts(), loadTransactions(), loadMembers()]);
 		await ensureSavingCategories();
 		loading = false;
+	}
+
+	async function loadAccounts() {
+		if (!supabase) return;
+		const { data } = await supabase
+			.from('finance_accounts')
+			.select('id, board_id, name, type, initial_balance')
+			.eq('board_id', boardId)
+			.order('created_at', { ascending: true });
+		accounts = (data ?? []) as FinanceAccount[];
 	}
 
 	async function loadCategories() {
@@ -437,7 +455,7 @@
 		for (let from = 0; ; from += TX_PAGE_SIZE) {
 			const { data, error } = await supabase
 				.from('finance_transactions')
-				.select('id, board_id, category_id, subcategory_id, amount, type, description, date, payment_method, created_by, created_at')
+				.select('id, board_id, account_id, category_id, subcategory_id, amount, type, description, date, payment_method, created_by, created_at')
 				.eq('board_id', boardId)
 				.order('date', { ascending: false })
 				.order('created_at', { ascending: false })
@@ -701,6 +719,9 @@
 						<button class="w-full flex items-center gap-3 px-4 py-3 text-left text-brand-text hover:bg-brand-surface-elevated" onclick={() => { menuOpen = false; categoriesOpen = true; }}>
 							<Tags class="w-4 h-4 text-brand-accent shrink-0" /> Categorías
 						</button>
+						<button class="w-full flex items-center gap-3 px-4 py-3 text-left text-brand-text hover:bg-brand-surface-elevated" onclick={() => { menuOpen = false; accountsOpen = true; }}>
+							<Wallet class="w-4 h-4 text-brand-accent shrink-0" /> Cuentas y billeteras
+						</button>
 						<button class="sm:hidden w-full flex items-center gap-3 px-4 py-3 text-left text-brand-text hover:bg-brand-surface-elevated" onclick={() => { menuOpen = false; exportExcel(); }}>
 							<Download class="w-4 h-4 text-brand-accent shrink-0" /> Exportar a Excel
 						</button>
@@ -829,6 +850,31 @@
 				</div>
 			</article>
 		</section>
+
+		<!-- Cuentas y billeteras -->
+		{#if accounts.length > 0}
+			<section class="order-1 rounded-2xl border border-brand-divider bg-brand-surface px-4 py-3 flex flex-wrap items-center gap-2">
+				<span class="text-[11px] font-bold uppercase tracking-wider text-brand-text-muted flex items-center gap-1.5 mr-1">
+					<Wallet class="w-3.5 h-3.5 text-brand-accent" /> Cuentas
+				</span>
+				{#each accounts as acc (acc.id)}
+					{@const meta = accountTypeMeta(acc.type)}
+					{@const bal = accountBalance(acc, transactions)}
+					<span class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-brand-bg border border-brand-divider/80">
+						<span>{meta.icon}</span>
+						<span class="font-semibold text-brand-text">{acc.name}</span>
+						<span class="font-bold tabular-nums {bal < 0 ? 'text-red-400' : 'text-brand-accent'}">{formatCOP(bal)}</span>
+					</span>
+				{/each}
+				<button
+					type="button"
+					onclick={() => (accountsOpen = true)}
+					class="ml-auto text-xs font-bold text-brand-accent hover:underline"
+				>
+					Gestionar
+				</button>
+			</section>
+		{/if}
 
 		<!-- Gráficas -->
 		<section class="order-3 lg:order-2 grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -1130,7 +1176,7 @@
 							<tr class="text-[11px] font-bold uppercase tracking-wider text-brand-text-muted border-b border-brand-divider/60">
 								<th class="text-left font-bold px-5 py-3">Concepto y fecha</th>
 								<th class="text-left font-bold px-3 py-3">Categoría</th>
-								<th class="text-left font-bold px-3 py-3">Método de pago</th>
+								<th class="text-left font-bold px-3 py-3">Cuenta / pago</th>
 								<th class="text-right font-bold px-3 py-3">Monto</th>
 								<th class="text-right font-bold px-5 py-3">Acciones</th>
 							</tr>
@@ -1138,6 +1184,7 @@
 						<tbody class="divide-y divide-brand-divider/40">
 							{#each pageRows as tx (tx.id)}
 								{@const pm = tx.payment_method ? methodMap.get(tx.payment_method) : undefined}
+								{@const acc = tx.account_id ? accMap.get(tx.account_id) : undefined}
 								{@const who = whoLabel(tx)}
 								<tr class="hover:bg-brand-bg/40 group">
 									<td class="px-5 py-3">
@@ -1153,7 +1200,7 @@
 										<span class="inline-block text-xs font-semibold px-2 py-1 rounded-md border max-w-52 truncate align-middle {pillClass(tx.type)}">{catLabel(tx)}</span>
 									</td>
 									<td class="px-3 py-3 text-brand-text-muted text-xs">
-										{#if pm}{pm.icon} {pm.label}{:else}—{/if}
+										{#if acc}{accountTypeMeta(acc.type).icon} {acc.name}{:else if pm}{pm.icon} {pm.label}{:else}—{/if}
 									</td>
 									<td class="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap {amountClass(tx.type)}">
 										{typeMeta(tx.type).sign}{formatCOP(tx.amount)}
@@ -1174,6 +1221,7 @@
 				<ul class="md:hidden divide-y divide-brand-divider/40">
 					{#each pageRows as tx (tx.id)}
 						{@const pm = tx.payment_method ? methodMap.get(tx.payment_method) : undefined}
+						{@const acc = tx.account_id ? accMap.get(tx.account_id) : undefined}
 						{@const who = whoLabel(tx)}
 						<li>
 							<button onclick={() => openEdit(tx)} class="w-full flex items-center gap-3 px-4 py-3 text-left active:bg-brand-bg/60">
@@ -1181,7 +1229,7 @@
 								<div class="flex-1 min-w-0">
 									<p class="text-sm font-semibold text-brand-text truncate">{txTitle(tx)}</p>
 									<p class="text-xs text-brand-text-muted truncate">
-										{catLabel(tx)}{pm ? ` · ${pm.icon}` : ''}{who ? ` · ${who}` : ''}
+										{catLabel(tx)}{acc ? ` · ${accountTypeMeta(acc.type).icon} ${acc.name}` : pm ? ` · ${pm.icon}` : ''}{who ? ` · ${who}` : ''}
 									</p>
 									<p class="text-[11px] text-brand-text-muted/80">{txDate(tx)}</p>
 								</div>
@@ -1238,12 +1286,22 @@
 		boardId={board.id}
 		{categories}
 		{subcategories}
+		{accounts}
 		{transactions}
 		{usage}
 		initialType={entryType}
 		transaction={editingTx}
 		onclose={() => { entryOpen = false; editingTx = null; }}
 		onsaved={onEntrySaved}
+	/>
+
+	<AccountsSheet
+		open={accountsOpen}
+		boardId={board.id}
+		{accounts}
+		{transactions}
+		onclose={() => (accountsOpen = false)}
+		onchanged={() => { loadAccounts(); loadTransactions(); }}
 	/>
 
 	<CategoriesSheet
