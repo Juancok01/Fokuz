@@ -205,6 +205,57 @@ export const signedAmount = (t: Pick<FinanceTransaction, 'type' | 'amount'>) =>
 export const sumByType = (list: Pick<FinanceTransaction, 'type' | 'amount'>[], type: TxType) =>
 	list.reduce((s, t) => (t.type === type ? s + Number(t.amount) : s), 0);
 
+/** Suma del presupuesto mensual de una lista de subcategorías (ignora vacíos o cero). */
+export const sumSubcategoryBudgets = (subs: Pick<FinanceSubcategory, 'monthly_budget'>[]) =>
+	subs.reduce((s, sub) => {
+		const n = Number(sub.monthly_budget);
+		return s + (Number.isFinite(n) && n > 0 ? n : 0);
+	}, 0);
+
+export interface CategoryBudgetSummary {
+	category: FinanceCategory;
+	limit: number;
+	used: number;
+	pct: number;
+	tone: 'good' | 'warning' | 'critical';
+}
+
+/**
+ * Resume el gasto del mes frente al presupuesto total de cada categoría
+ * (suma de presupuestos mensuales de sus subcategorías).
+ * Solo incluye categorías que tengan al menos un presupuesto definido.
+ */
+export function summarizeCategoryBudgets(
+	categories: FinanceCategory[],
+	subcategories: FinanceSubcategory[],
+	monthTx: Pick<FinanceTransaction, 'type' | 'amount' | 'category_id'>[]
+): CategoryBudgetSummary[] {
+	const limitByCat = new Map<number, number>();
+	for (const s of subcategories) {
+		const lim = Number(s.monthly_budget);
+		if (Number.isFinite(lim) && lim > 0) {
+			limitByCat.set(s.category_id, (limitByCat.get(s.category_id) ?? 0) + lim);
+		}
+	}
+
+	const spentByCat = new Map<number, number>();
+	for (const t of monthTx) {
+		if (t.type === 'expense' && t.category_id) {
+			spentByCat.set(t.category_id, (spentByCat.get(t.category_id) ?? 0) + Number(t.amount));
+		}
+	}
+
+	const result: CategoryBudgetSummary[] = [];
+	for (const category of categories) {
+		const limit = limitByCat.get(category.id) ?? 0;
+		if (limit <= 0) continue;
+		const used = spentByCat.get(category.id) ?? 0;
+		const pct = (used / limit) * 100;
+		result.push({ category, limit, used, pct, tone: budgetTone(pct) });
+	}
+	return result.sort((a, b) => b.pct - a.pct || b.used - a.used);
+}
+
 /**
  * Saldo = saldo inicial + movimientos con signo.
  * Con `beforeISO` solo cuenta los movimientos anteriores a esa fecha (saldo al inicio de ese día).

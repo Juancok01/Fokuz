@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { X, Plus, Trash2, Check, ChevronDown, Pencil, CornerDownRight } from '@lucide/svelte';
 	import { supabase } from '$lib/supabaseClient';
-	import { digitsOnly, formatCOP, formatDigits, type FinanceCategory, type FinanceSubcategory, type TxType } from '$lib/finance';
+	import { digitsOnly, formatCOP, formatDigits, sumSubcategoryBudgets, type FinanceCategory, type FinanceSubcategory, type TxType } from '$lib/finance';
 
 	let {
 		open = false,
@@ -43,6 +43,10 @@
 
 	const subsOf = (catId: number) =>
 		subcategories.filter((s) => s.category_id === catId).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+	const tabBudgetTotal = $derived(
+		list.reduce((sum, cat) => sum + sumSubcategoryBudgets(subsOf(cat.id)), 0)
+	);
 
 	$effect(() => {
 		if (open) {
@@ -213,9 +217,17 @@
 
 			<p class="text-xs text-brand-text-muted mb-3">Toca una categoría para ver y agregar sus subcategorías (ej. Servicios → Agua, Luz). A cada subcategoría le puedes poner un presupuesto mensual opcional.</p>
 
+			{#if tabBudgetTotal > 0}
+				<div class="flex items-center justify-between rounded-xl bg-brand-bg/80 border border-brand-divider px-3.5 py-2.5 mb-3">
+					<span class="text-xs text-brand-text-muted">Total presupuestado</span>
+					<span class="text-sm font-bold text-brand-accent tabular-nums">{formatCOP(tabBudgetTotal)}/mes</span>
+				</div>
+			{/if}
+
 			<ul class="space-y-2 mb-5">
 				{#each list as cat (cat.id)}
 					{@const subs = subsOf(cat.id)}
+					{@const catBudget = sumSubcategoryBudgets(subs)}
 					{@const expanded = expandedId === cat.id}
 					<li class="rounded-xl bg-brand-bg px-3 py-2">
 						{#if isEditing('cat', cat.id)}
@@ -223,12 +235,19 @@
 						{:else}
 							<div class="flex items-center gap-2">
 								<button class="flex-1 flex items-center gap-3 text-left min-w-0 py-1" onclick={() => toggleExpand(cat.id)} aria-expanded={expanded}>
-									<span class="text-xl">{cat.icon || '•'}</span>
-									<span class="text-brand-text truncate">{cat.name}</span>
-									{#if subs.length > 0}
-										<span class="text-[11px] text-brand-text-muted shrink-0">{subs.length}</span>
-									{/if}
-									<ChevronDown class="w-4 h-4 text-brand-text-muted shrink-0 transition-transform {expanded ? 'rotate-180' : ''}" />
+									<span class="text-xl shrink-0">{cat.icon || '•'}</span>
+									<span class="min-w-0 flex-1">
+										<span class="flex items-center gap-2">
+											<span class="text-brand-text truncate">{cat.name}</span>
+											{#if subs.length > 0}
+												<span class="text-[11px] text-brand-text-muted shrink-0">{subs.length}</span>
+											{/if}
+											<ChevronDown class="w-4 h-4 text-brand-text-muted shrink-0 transition-transform {expanded ? 'rotate-180' : ''}" />
+										</span>
+										{#if catBudget > 0}
+											<span class="block text-[11px] text-brand-accent/90 font-medium tabular-nums">{formatCOP(catBudget)}/mes</span>
+										{/if}
+									</span>
 								</button>
 								<button onclick={() => startEdit('cat', cat.id, cat.name, cat.icon ?? '')} class="p-1.5 rounded-lg text-brand-text-muted hover:text-brand-text" aria-label="Editar {cat.name}">
 									<Pencil class="w-4 h-4" />

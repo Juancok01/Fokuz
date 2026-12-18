@@ -13,6 +13,8 @@ import {
 	savingsRatePct,
 	signedAmount,
 	sumByType,
+	sumSubcategoryBudgets,
+	summarizeCategoryBudgets,
 	txInRange,
 	type TxType
 } from './finance';
@@ -64,6 +66,50 @@ describe('totales del mes', () => {
 		expect(sumByType(MOVIMIENTOS, 'income')).toBe(2_000_000);
 		expect(sumByType(MOVIMIENTOS, 'expense')).toBe(300_000);
 		expect(sumByType(MOVIMIENTOS, 'saving')).toBe(200_000);
+	});
+
+	it('suma presupuestos mensuales de subcategorías ignorando vacíos y ceros', () => {
+		expect(
+			sumSubcategoryBudgets([
+				{ monthly_budget: 200_000 },
+				{ monthly_budget: null },
+				{ monthly_budget: undefined },
+				{ monthly_budget: 0 },
+				{ monthly_budget: '150000' as unknown as number }
+			])
+		).toBe(350_000);
+		expect(sumSubcategoryBudgets([])).toBe(0);
+	});
+
+	it('resume gastado vs presupuesto total por categoría y ordena por porcentaje', () => {
+		const cats = [
+			{ id: 1, board_id: 1, name: 'Hogar', type: 'expense' as TxType, color: null, icon: '🏠', sort_order: 1 },
+			{ id: 2, board_id: 1, name: 'Mercado', type: 'expense' as TxType, color: null, icon: '🛒', sort_order: 2 },
+			{ id: 3, board_id: 1, name: 'Ocio', type: 'expense' as TxType, color: null, icon: '🎬', sort_order: 3 }
+		];
+		const subs = [
+			{ id: 10, category_id: 1, name: 'Gas', monthly_budget: 10_000 },
+			{ id: 11, category_id: 1, name: 'Luz', monthly_budget: 45_000 },
+			{ id: 12, category_id: 2, name: 'D1', monthly_budget: 200_000 },
+			{ id: 13, category_id: 3, name: 'Cine', monthly_budget: null }
+		];
+		const txs = [
+			{ type: 'expense' as TxType, amount: 60_000, category_id: 1 },
+			{ type: 'expense' as TxType, amount: 100_000, category_id: 2 },
+			{ type: 'income' as TxType, amount: 500_000, category_id: 1 } // ingresos no cuentan como gasto
+		];
+
+		const res = summarizeCategoryBudgets(cats, subs, txs);
+		expect(res).toHaveLength(2); // Ocio no tiene presupuesto
+		expect(res[0].category.name).toBe('Hogar');
+		expect(res[0].limit).toBe(55_000);
+		expect(res[0].used).toBe(60_000);
+		expect(res[0].tone).toBe('critical');
+		expect(res[1].category.name).toBe('Mercado');
+		expect(res[1].limit).toBe(200_000);
+		expect(res[1].used).toBe(100_000);
+		expect(res[1].pct).toBe(50);
+		expect(res[1].tone).toBe('good');
 	});
 
 	it('filtra por rango [inicio, fin) del mes', () => {

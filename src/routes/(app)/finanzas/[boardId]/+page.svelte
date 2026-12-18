@@ -60,6 +60,7 @@
 		projectedMonthClose,
 		savingsRatePct,
 		sumByType,
+		summarizeCategoryBudgets,
 		txInRange
 	} from '$lib/finance';
 
@@ -174,7 +175,12 @@
 	const savingsRate = $derived(savingsRatePct(income, expense));
 	const onTarget = $derived(income > 0 && savingsRate >= goal);
 
-	// ---------- Presupuestos por subcategoría ----------
+	// ---------- Presupuestos por categoría y subcategoría ----------
+	const catBudgets = $derived(summarizeCategoryBudgets(categories, subcategories, monthTx));
+	const catBudgetsOver = $derived(catBudgets.filter((b) => b.tone === 'critical').length);
+	const catBudgetsLimit = $derived(catBudgets.reduce((s, b) => s + b.limit, 0));
+	const catBudgetsUsed = $derived(catBudgets.reduce((s, b) => s + b.used, 0));
+
 	const subBudgets = $derived.by(() => {
 		const spent = new Map<number, number>();
 		for (const t of monthTx) {
@@ -875,9 +881,59 @@
 			</article>
 		</section>
 
+		<!-- Presupuestos por categoría -->
+		{#if catBudgets.length > 0}
+			<section class="order-4 lg:order-3 rounded-2xl border border-brand-divider bg-brand-surface p-4 sm:p-5">
+				<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+					<div>
+						<h2 class="flex items-center gap-2 text-sm font-bold text-brand-text">
+							<Tags class="w-4 h-4 text-brand-accent" /> Presupuestos por categoría
+						</h2>
+						<p class="text-xs text-brand-text-muted mt-0.5">
+							Total gastado en {MONTHS[month].toLowerCase()} frente a la suma de cada categoría
+							<span class="tabular-nums">({formatCOP(catBudgetsUsed)} de {formatCOP(catBudgetsLimit)})</span>
+						</p>
+					</div>
+					{#if catBudgetsOver > 0}
+						<span class="flex items-center gap-1 text-xs font-bold text-red-400">
+							<CircleAlert class="w-3.5 h-3.5" /> {catBudgetsOver} {catBudgetsOver === 1 ? 'excedida' : 'excedidas'}
+						</span>
+					{/if}
+				</div>
+				<ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+					{#each catBudgets as b (b.category.id)}
+						<li class="rounded-xl bg-brand-bg/60 border border-brand-divider/60 p-3">
+							<div class="flex items-center justify-between gap-2 text-sm mb-1">
+								<span class="min-w-0 truncate font-semibold text-brand-text">
+									{b.category.icon ?? '•'} {b.category.name}
+								</span>
+								<span class="text-xs font-bold shrink-0 {b.tone === 'critical' ? 'text-red-400' : b.tone === 'warning' ? 'text-amber-400' : 'text-brand-accent'}">
+									{Math.round(b.pct)}%
+								</span>
+							</div>
+							<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden mb-1.5" role="progressbar" aria-valuenow={Math.round(b.pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Presupuesto total de {b.category.name}">
+								<div
+									class="h-full rounded-full {b.tone === 'critical' ? 'bg-red-500' : b.tone === 'warning' ? 'bg-amber-400' : 'bg-brand-accent'}"
+									style="width: {Math.min(100, b.pct)}%"
+								></div>
+							</div>
+							<div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+								<span class="text-brand-text-muted">{formatCOP(b.used)} de {formatCOP(b.limit)}</span>
+								{#if b.used <= b.limit}
+									<span class="text-brand-text-muted">Quedan {formatCOP(b.limit - b.used)}</span>
+								{:else}
+									<span class="text-red-400 font-semibold">⚠ +{formatCOP(b.used - b.limit)}</span>
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
 		<!-- Presupuestos por subcategoría -->
 		{#if subBudgets.length > 0}
-			<section class="order-4 lg:order-3 rounded-2xl border border-brand-divider bg-brand-surface p-4 sm:p-5">
+			<section class="order-5 lg:order-4 rounded-2xl border border-brand-divider bg-brand-surface p-4 sm:p-5">
 				<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div>
 						<h2 class="flex items-center gap-2 text-sm font-bold text-brand-text">
@@ -923,7 +979,7 @@
 		{/if}
 
 		<!-- Movimientos (en el celular van justo después del resumen) -->
-		<section class="order-2 lg:order-4 rounded-2xl border border-brand-divider bg-brand-surface overflow-hidden">
+		<section class="order-2 lg:order-5 rounded-2xl border border-brand-divider bg-brand-surface overflow-hidden">
 			<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 sm:p-5 border-b border-brand-divider/60">
 				<div>
 					<h2 class="text-sm font-bold text-brand-text">Movimientos</h2>
