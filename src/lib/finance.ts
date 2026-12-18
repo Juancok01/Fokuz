@@ -236,14 +236,16 @@ export interface CategoryBudgetSummary {
 	category: FinanceCategory;
 	limit: number;
 	used: number;
+	/** % del presupuesto si `limit > 0`, o % del gasto total del mes si no tiene presupuesto. */
 	pct: number;
+	hasBudget: boolean;
 	tone: 'good' | 'warning' | 'critical';
 }
 
 /**
- * Resume el gasto del mes frente al presupuesto total de cada categoría
- * (suma de presupuestos mensuales de sus subcategorías).
- * Solo incluye categorías que tengan al menos un presupuesto definido.
+ * Resume el gasto del mes por categoría de gasto:
+ * - Si tiene presupuesto (suma de presupuestos de sus subcategorías), mide `used / limit`.
+ * - Si no tiene presupuesto pero sí tiene gastos en el mes, igual la incluye con su % del gasto total.
  */
 export function summarizeCategoryBudgets(
 	categories: FinanceCategory[],
@@ -259,9 +261,14 @@ export function summarizeCategoryBudgets(
 	}
 
 	const spentByCat = new Map<number, number>();
+	let totalExpense = 0;
 	for (const t of monthTx) {
-		if (t.type === 'expense' && t.category_id) {
-			spentByCat.set(t.category_id, (spentByCat.get(t.category_id) ?? 0) + Number(t.amount));
+		if (t.type === 'expense') {
+			const amt = Number(t.amount) || 0;
+			totalExpense += amt;
+			if (t.category_id) {
+				spentByCat.set(t.category_id, (spentByCat.get(t.category_id) ?? 0) + amt);
+			}
 		}
 	}
 
@@ -269,12 +276,23 @@ export function summarizeCategoryBudgets(
 	for (const category of categories) {
 		if (category.type !== 'expense') continue;
 		const limit = limitByCat.get(category.id) ?? 0;
-		if (limit <= 0) continue;
 		const used = spentByCat.get(category.id) ?? 0;
-		const pct = (used / limit) * 100;
-		result.push({ category, limit, used, pct, tone: budgetTone(pct) });
+		if (limit <= 0 && used <= 0) continue;
+		const hasBudget = limit > 0;
+		const pct = hasBudget ? (used / limit) * 100 : totalExpense > 0 ? (used / totalExpense) * 100 : 0;
+		result.push({
+			category,
+			limit,
+			used,
+			pct,
+			hasBudget,
+			tone: hasBudget ? budgetTone(pct) : 'good'
+		});
 	}
-	return result.sort((a, b) => b.pct - a.pct || b.used - a.used);
+	return result.sort((a, b) => {
+		if (a.hasBudget !== b.hasBudget) return a.hasBudget ? -1 : 1;
+		return a.hasBudget ? b.pct - a.pct || b.used - a.used : b.used - a.used;
+	});
 }
 
 export interface SavingsGroup {

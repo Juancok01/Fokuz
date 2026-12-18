@@ -103,20 +103,27 @@ describe('totales del mes', () => {
 		const txs = [
 			{ type: 'expense' as TxType, amount: 60_000, category_id: 1 },
 			{ type: 'expense' as TxType, amount: 100_000, category_id: 2 },
+			{ type: 'expense' as TxType, amount: 40_000, category_id: 3 }, // sin presupuesto, pero con gasto
 			{ type: 'income' as TxType, amount: 500_000, category_id: 1 } // ingresos no cuentan como gasto
 		];
 
 		const res = summarizeCategoryBudgets(cats, subs, txs);
-		expect(res).toHaveLength(2); // Ocio no tiene presupuesto
+		expect(res).toHaveLength(3); // incluye Hogar, Mercado y Ocio (con gasto); excluye Enero (ahorro)
 		expect(res[0].category.name).toBe('Hogar');
+		expect(res[0].hasBudget).toBe(true);
 		expect(res[0].limit).toBe(55_000);
 		expect(res[0].used).toBe(60_000);
 		expect(res[0].tone).toBe('critical');
 		expect(res[1].category.name).toBe('Mercado');
+		expect(res[1].hasBudget).toBe(true);
 		expect(res[1].limit).toBe(200_000);
 		expect(res[1].used).toBe(100_000);
 		expect(res[1].pct).toBe(50);
 		expect(res[1].tone).toBe('good');
+		expect(res[2].category.name).toBe('Ocio');
+		expect(res[2].hasBudget).toBe(false);
+		expect(res[2].used).toBe(40_000);
+		expect(res[2].pct).toBe(20); // 40.000 de 200.000 de gasto total del mes
 	});
 
 	it('resume ahorro acumulado por categoría y subcategoría separando el mes actual', () => {

@@ -273,12 +273,13 @@
 		};
 	});
 
-	// ---------- Presupuestos por categoría y subcategoría ----------
+	// ---------- Presupuestos y gastos por categoría / subcategoría ----------
 	const catBudgets = $derived(summarizeCategoryBudgets(categories, subcategories, monthTx));
-	const catBudgetsOver = $derived(catBudgets.filter((b) => b.tone === 'critical').length);
-	const catBudgetsLimit = $derived(catBudgets.reduce((s, b) => s + b.limit, 0));
-	const catBudgetsUsed = $derived(catBudgets.reduce((s, b) => s + b.used, 0));
-	const catBudgetsRemaining = $derived(catBudgets.reduce((s, b) => s + Math.max(0, b.limit - b.used), 0));
+	const hasAnyCatBudget = $derived(catBudgets.some((b) => b.hasBudget));
+	const catBudgetsOver = $derived(catBudgets.filter((b) => b.hasBudget && b.tone === 'critical').length);
+	const catBudgetsLimit = $derived(catBudgets.reduce((s, b) => s + (b.hasBudget ? b.limit : 0), 0));
+	const catBudgetsUsed = $derived(catBudgets.reduce((s, b) => s + (b.hasBudget ? b.used : 0), 0));
+	const catBudgetsRemaining = $derived(catBudgets.reduce((s, b) => s + (b.hasBudget ? Math.max(0, b.limit - b.used) : 0), 0));
 
 	const subBudgets = $derived.by(() => {
 		const spent = new Map<number, number>();
@@ -299,6 +300,7 @@
 	});
 	const budgetFilterCats = $derived(
 		catBudgets
+			.filter((b) => b.hasBudget)
 			.map((b) => b.category)
 			.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'es'))
 	);
@@ -1205,17 +1207,22 @@
 			</section>
 		{/if}
 
-		<!-- Presupuestos por categoría -->
+		<!-- Gastos / Presupuestos por categoría -->
 		{#if catBudgets.length > 0}
 			<section class="order-5 lg:order-4 rounded-2xl border border-brand-divider bg-brand-surface p-4 sm:p-5">
 				<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div>
 						<h2 class="flex items-center gap-2 text-sm font-bold text-brand-text">
-							<Tags class="w-4 h-4 text-brand-accent" /> Presupuestos por categoría
+							<Tags class="w-4 h-4 text-brand-accent" /> {hasAnyCatBudget ? 'Presupuestos por categoría' : 'Gastos por categoría'}
 						</h2>
 						<p class="text-xs text-brand-text-muted mt-0.5">
-							Total gastado en {MONTHS[month].toLowerCase()} frente a la suma de cada categoría
-							<span class="tabular-nums">({formatCOP(catBudgetsUsed)} de {formatCOP(catBudgetsLimit)} · Quedan {formatCOP(catBudgetsRemaining)})</span>
+							{#if hasAnyCatBudget}
+								Total gastado en {MONTHS[month].toLowerCase()} frente a la suma de cada categoría
+								<span class="tabular-nums">({formatCOP(catBudgetsUsed)} de {formatCOP(catBudgetsLimit)} · Quedan {formatCOP(catBudgetsRemaining)})</span>
+							{:else}
+								Total gastado en {MONTHS[month].toLowerCase()} por cada categoría
+								<span class="tabular-nums">({formatCOP(expense)})</span>
+							{/if}
 						</p>
 					</div>
 					{#if catBudgetsOver > 0}
@@ -1226,37 +1233,57 @@
 				</div>
 				<ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
 					{#each catBudgets as b (b.category.id)}
-						{@const selected = activeBudgetCatFilter === b.category.id}
+						{@const selected = b.hasBudget && activeBudgetCatFilter === b.category.id}
 						<li>
-							<button
-								type="button"
-								onclick={() => (budgetCatFilter = selected ? null : b.category.id)}
-								aria-pressed={selected}
-								class="w-full text-left rounded-xl p-3 border transition-colors {selected ? 'bg-brand-accent/10 border-brand-accent' : 'bg-brand-bg/60 border-brand-divider/60 hover:border-brand-accent/50'}"
-							>
-								<div class="flex items-center justify-between gap-2 text-sm mb-1">
-									<span class="min-w-0 truncate font-semibold text-brand-text">
-										{b.category.icon ?? '•'} {b.category.name}
-									</span>
-									<span class="text-xs font-bold shrink-0 {b.tone === 'critical' ? 'text-red-400' : b.tone === 'warning' ? 'text-amber-400' : 'text-brand-accent'}">
-										{Math.round(b.pct)}%
-									</span>
+							{#if b.hasBudget}
+								<button
+									type="button"
+									onclick={() => (budgetCatFilter = selected ? null : b.category.id)}
+									aria-pressed={selected}
+									class="w-full text-left rounded-xl p-3 border transition-colors {selected ? 'bg-brand-accent/10 border-brand-accent' : 'bg-brand-bg/60 border-brand-divider/60 hover:border-brand-accent/50'}"
+								>
+									<div class="flex items-center justify-between gap-2 text-sm mb-1">
+										<span class="min-w-0 truncate font-semibold text-brand-text">
+											{b.category.icon ?? '•'} {b.category.name}
+										</span>
+										<span class="text-xs font-bold shrink-0 {b.tone === 'critical' ? 'text-red-400' : b.tone === 'warning' ? 'text-amber-400' : 'text-brand-accent'}">
+											{Math.round(b.pct)}%
+										</span>
+									</div>
+									<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden mb-1.5" role="progressbar" aria-valuenow={Math.round(b.pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Presupuesto total de {b.category.name}">
+										<div
+											class="h-full rounded-full {b.tone === 'critical' ? 'bg-red-500' : b.tone === 'warning' ? 'bg-amber-400' : 'bg-brand-accent'}"
+											style="width: {Math.min(100, b.pct)}%"
+										></div>
+									</div>
+									<div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+										<span class="text-brand-text-muted">{formatCOP(b.used)} de {formatCOP(b.limit)}</span>
+										{#if b.used <= b.limit}
+											<span class="text-brand-text-muted">Quedan {formatCOP(b.limit - b.used)}</span>
+										{:else}
+											<span class="text-red-400 font-semibold">⚠ +{formatCOP(b.used - b.limit)}</span>
+										{/if}
+									</div>
+								</button>
+							{:else}
+								<div class="rounded-xl p-3 border bg-brand-bg/60 border-brand-divider/60">
+									<div class="flex items-center justify-between gap-2 text-sm mb-1">
+										<span class="min-w-0 truncate font-semibold text-brand-text">
+											{b.category.icon ?? '•'} {b.category.name}
+										</span>
+										<span class="text-xs font-bold shrink-0 text-brand-text-muted tabular-nums">
+											{Math.round(b.pct)}%
+										</span>
+									</div>
+									<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden mb-1.5">
+										<div class="h-full rounded-full bg-brand-accent/70" style="width: {Math.min(100, b.pct)}%"></div>
+									</div>
+									<div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+										<span class="text-brand-text font-semibold">{formatCOP(b.used)}</span>
+										<span class="text-brand-text-muted">Sin presupuesto</span>
+									</div>
 								</div>
-								<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden mb-1.5" role="progressbar" aria-valuenow={Math.round(b.pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Presupuesto total de {b.category.name}">
-									<div
-										class="h-full rounded-full {b.tone === 'critical' ? 'bg-red-500' : b.tone === 'warning' ? 'bg-amber-400' : 'bg-brand-accent'}"
-										style="width: {Math.min(100, b.pct)}%"
-									></div>
-								</div>
-								<div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-									<span class="text-brand-text-muted">{formatCOP(b.used)} de {formatCOP(b.limit)}</span>
-									{#if b.used <= b.limit}
-										<span class="text-brand-text-muted">Quedan {formatCOP(b.limit - b.used)}</span>
-									{:else}
-										<span class="text-red-400 font-semibold">⚠ +{formatCOP(b.used - b.limit)}</span>
-									{/if}
-								</div>
-							</button>
+							{/if}
 						</li>
 					{/each}
 				</ul>
