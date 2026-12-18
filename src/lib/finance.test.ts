@@ -90,13 +90,15 @@ describe('totales del mes', () => {
 		const cats = [
 			{ id: 1, board_id: 1, name: 'Hogar', type: 'expense' as TxType, color: null, icon: '🏠', sort_order: 1 },
 			{ id: 2, board_id: 1, name: 'Mercado', type: 'expense' as TxType, color: null, icon: '🛒', sort_order: 2 },
-			{ id: 3, board_id: 1, name: 'Ocio', type: 'expense' as TxType, color: null, icon: '🎬', sort_order: 3 }
+			{ id: 3, board_id: 1, name: 'Ocio', type: 'expense' as TxType, color: null, icon: '🎬', sort_order: 3 },
+			{ id: 4, board_id: 1, name: 'Enero', type: 'saving' as TxType, color: null, icon: '⛽', sort_order: 4 }
 		];
 		const subs = [
 			{ id: 10, category_id: 1, name: 'Gas', monthly_budget: 10_000 },
 			{ id: 11, category_id: 1, name: 'Luz', monthly_budget: 45_000 },
 			{ id: 12, category_id: 2, name: 'D1', monthly_budget: 200_000 },
-			{ id: 13, category_id: 3, name: 'Cine', monthly_budget: null }
+			{ id: 13, category_id: 3, name: 'Cine', monthly_budget: null },
+			{ id: 14, category_id: 4, name: 'Enero', monthly_budget: 4_000_000 }
 		];
 		const txs = [
 			{ type: 'expense' as TxType, amount: 60_000, category_id: 1 },
@@ -171,6 +173,30 @@ describe('totales del mes', () => {
 		expect(res[1].sub.name).toBe('Viaje');
 		expect(res[1].total).toBe(0);
 		expect(res[1].notes).toEqual([]);
+	});
+
+	it('retiro de ahorro (saving negativo) resta del ahorro y suma a la cuenta y saldo sin inflar ingresos', () => {
+		const cats = [{ id: 1, board_id: 1, name: 'Lulo', type: 'saving' as TxType, color: null, icon: '✨', sort_order: 1 }];
+		const subs = [{ id: 10, category_id: 1, name: 'Juan', monthly_budget: null }];
+		const luloAcc = { id: 5, name: 'Lulo', type: 'digital' as const, initial_balance: 100_000 };
+		const txs = [
+			{ id: 1, type: 'saving' as TxType, amount: 5_000_000, date: '2026-11-30', category_id: 1, subcategory_id: 10, account_id: null, description: 'CDT vence 29 de marzo' },
+			{ id: 2, type: 'saving' as TxType, amount: -2_000_000, date: '2026-12-18', category_id: 1, subcategory_id: 10, account_id: 5, description: 'Retiro parcial CDT' }
+		];
+
+		const sav = summarizeSavings(txs, cats, subs, '2026-12-01', '2027-01-01');
+		expect(sav.total).toBe(3_000_000);
+		expect(sav.groups[0].total).toBe(3_000_000);
+
+		const subSav = summarizeSavingSubcategories(txs, cats, subs, '2026-12-01', '2027-01-01');
+		expect(subSav[0].total).toBe(3_000_000);
+
+		// El saldo disponible del tablero y de la cuenta Lulo suben +2.000.000
+		expect(balanceAt(5_000_000, txs)).toBe(2_000_000);
+		expect(accountBalance(luloAcc, txs)).toBe(2_100_000);
+		// No altera ingresos ni gastos
+		expect(sumByType(txs, 'income')).toBe(0);
+		expect(sumByType(txs, 'expense')).toBe(0);
 	});
 
 	it('filtra por rango [inicio, fin) del mes', () => {

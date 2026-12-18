@@ -267,6 +267,7 @@ export function summarizeCategoryBudgets(
 
 	const result: CategoryBudgetSummary[] = [];
 	for (const category of categories) {
+		if (category.type !== 'expense') continue;
 		const limit = limitByCat.get(category.id) ?? 0;
 		if (limit <= 0) continue;
 		const used = spentByCat.get(category.id) ?? 0;
@@ -310,7 +311,7 @@ export function summarizeSavings(
 	for (const t of allTx) {
 		if (t.type !== 'saving') continue;
 		const amt = Number(t.amount) || 0;
-		if (amt <= 0) continue;
+		if (amt === 0) continue;
 		const inMonth = t.date >= monthStart && t.date < nextMonthStart;
 		total += amt;
 		if (inMonth) monthTotal += amt;
@@ -330,10 +331,14 @@ export function summarizeSavings(
 		byCat.set(key, entry);
 	}
 
+	const positiveTotal = [...byCat.values()].reduce((s, v) => s + (v.total > 0 ? v.total : 0), 0);
+
 	const groups: SavingsGroup[] = [...byCat.entries()]
+		.filter(([, v]) => v.total > 0)
 		.map(([key, v]) => {
 			const cat = key === 'none' ? undefined : catMap.get(Number(key));
 			const subs = [...v.subs.entries()]
+				.filter(([, s]) => s.total > 0)
 				.map(([name, s]) => ({ name, total: s.total, monthTotal: s.monthTotal }))
 				.sort((a, b) => b.total - a.total);
 			return {
@@ -342,13 +347,13 @@ export function summarizeSavings(
 				icon: cat?.icon ?? '🐷',
 				total: v.total,
 				monthTotal: v.monthTotal,
-				sharePct: total > 0 ? (v.total / total) * 100 : 0,
+				sharePct: positiveTotal > 0 ? (v.total / positiveTotal) * 100 : 0,
 				subs
 			};
 		})
 		.sort((a, b) => b.total - a.total);
 
-	return { total, monthTotal, groups };
+	return { total: Math.max(0, total), monthTotal, groups };
 }
 
 export interface SavingSubSummary {
@@ -381,33 +386,35 @@ export function summarizeSavingSubcategories(
 	for (const t of allTx) {
 		if (t.type !== 'saving' || !t.subcategory_id) continue;
 		const amt = Number(t.amount) || 0;
-		if (amt <= 0) continue;
+		if (amt === 0) continue;
 		const inMonth = t.date >= monthStart && t.date < nextMonthStart;
 		const entry = totals.get(t.subcategory_id) ?? { total: 0, monthTotal: 0, notes: [] };
 		entry.total += amt;
 		if (inMonth) entry.monthTotal += amt;
 		const note = t.description?.trim();
-		if (note && !/^saldo inicial\b/i.test(note) && !entry.notes.includes(note)) {
+		if (amt > 0 && note && !/^saldo inicial\b/i.test(note) && !entry.notes.includes(note)) {
 			entry.notes.push(note);
 		}
 		totals.set(t.subcategory_id, entry);
-		grandTotal += amt;
 	}
+
+	grandTotal = [...totals.values()].reduce((s, e) => s + (e.total > 0 ? e.total : 0), 0);
 
 	const rows: SavingSubSummary[] = [];
 	for (const sub of subcategories) {
 		const cat = savingCatMap.get(sub.category_id);
 		if (!cat) continue;
 		const entry = totals.get(sub.id) ?? { total: 0, monthTotal: 0, notes: [] };
+		const netTotal = Math.max(0, entry.total);
 		const monthlyGoal = Number(sub.monthly_budget ?? 0) > 0 ? Number(sub.monthly_budget) : 0;
 		rows.push({
 			sub,
 			cat,
-			total: entry.total,
+			total: netTotal,
 			monthTotal: entry.monthTotal,
-			sharePct: grandTotal > 0 ? (entry.total / grandTotal) * 100 : 0,
+			sharePct: grandTotal > 0 ? (netTotal / grandTotal) * 100 : 0,
 			monthlyGoal,
-			goalPct: monthlyGoal > 0 ? (entry.monthTotal / monthlyGoal) * 100 : 0,
+			goalPct: monthlyGoal > 0 ? Math.max(0, (entry.monthTotal / monthlyGoal) * 100) : 0,
 			notes: entry.notes
 		});
 	}

@@ -34,6 +34,7 @@
 	import QuickEntrySheet from '$lib/components/finanzas/QuickEntrySheet.svelte';
 	import CategoriesSheet from '$lib/components/finanzas/CategoriesSheet.svelte';
 	import AccountsSheet from '$lib/components/finanzas/AccountsSheet.svelte';
+	import WithdrawSavingSheet, { type SavingBucketOption } from '$lib/components/finanzas/WithdrawSavingSheet.svelte';
 	import BoardFormSheet from '$lib/components/finanzas/BoardFormSheet.svelte';
 	import BudgetSheet from '$lib/components/finanzas/BudgetSheet.svelte';
 	import WeeklyFlowChart from '$lib/components/finanzas/WeeklyFlowChart.svelte';
@@ -116,6 +117,8 @@
 	let txToDelete = $state<FinanceTransaction | null>(null);
 	let categoriesOpen = $state(false);
 	let accountsOpen = $state(false);
+	let withdrawOpen = $state(false);
+	let withdrawInitialKey = $state('');
 	let boardFormOpen = $state(false);
 	let budgetOpen = $state(false);
 	let menuOpen = $state(false);
@@ -203,6 +206,52 @@
 	const filteredSavingSubs = $derived(
 		activeSavingCatFilter === null ? savingSubs : savingSubs.filter((s) => s.cat.id === activeSavingCatFilter)
 	);
+	const savingBucketOptions = $derived.by<SavingBucketOption[]>(() => {
+		const opts: SavingBucketOption[] = [];
+		const subTotalByCat = new Map<number, number>();
+		for (const s of savingSubs) {
+			subTotalByCat.set(s.cat.id, (subTotalByCat.get(s.cat.id) ?? 0) + s.total);
+			if (s.total > 0) {
+				opts.push({
+					key: `sub:${s.sub.id}`,
+					label: `${s.cat.icon ?? '🐷'} ${s.cat.name} › ${s.sub.name}`,
+					categoryId: s.cat.id,
+					subcategoryId: s.sub.id,
+					available: s.total
+				});
+			}
+		}
+		for (const g of savingsSummary.groups) {
+			const catId = g.key === 'none' ? null : Number(g.key);
+			const unsub = g.total - (catId !== null ? (subTotalByCat.get(catId) ?? 0) : 0);
+			if (unsub > 0) {
+				opts.push({
+					key: `cat:${g.key}`,
+					label: `${g.icon} ${g.name}`,
+					categoryId: catId,
+					subcategoryId: null,
+					available: unsub
+				});
+			}
+		}
+		return opts;
+	});
+
+	function openWithdraw(key = '') {
+		withdrawInitialKey = key;
+		withdrawOpen = true;
+	}
+
+	async function onWithdrawSaved(savedDate: string) {
+		withdrawOpen = false;
+		const [y, m] = savedDate.split('-').map(Number);
+		if (y && m) {
+			year = y;
+			month = m - 1;
+		}
+		await loadTransactions();
+		showToast('Retiro de ahorro registrado');
+	}
 
 	// ---------- Cuentas y billeteras (¿dónde está la plata?) ----------
 	const accountsSummary = $derived.by(() => {
@@ -229,6 +278,7 @@
 	const catBudgetsOver = $derived(catBudgets.filter((b) => b.tone === 'critical').length);
 	const catBudgetsLimit = $derived(catBudgets.reduce((s, b) => s + b.limit, 0));
 	const catBudgetsUsed = $derived(catBudgets.reduce((s, b) => s + b.used, 0));
+	const catBudgetsRemaining = $derived(catBudgets.reduce((s, b) => s + Math.max(0, b.limit - b.used), 0));
 
 	const subBudgets = $derived.by(() => {
 		const spent = new Map<number, number>();
@@ -238,7 +288,7 @@
 			}
 		}
 		return subcategories
-			.filter((s) => Number(s.monthly_budget) > 0)
+			.filter((s) => Number(s.monthly_budget) > 0 && catMap.get(s.category_id)?.type === 'expense')
 			.map((s) => {
 				const limit = Number(s.monthly_budget);
 				const used = spent.get(s.id) ?? 0;
@@ -1026,8 +1076,17 @@
 							{/if}
 						</p>
 					</div>
-					<div class="flex items-center gap-3">
+					<div class="flex items-center gap-2 sm:gap-3">
 						<span class="text-lg sm:text-xl font-black text-[#7fb2f0] tabular-nums">{formatCOP(savingsSummary.total)}</span>
+						{#if savingBucketOptions.length > 0}
+							<button
+								type="button"
+								onclick={() => openWithdraw()}
+								class="px-3 py-1.5 rounded-xl text-xs font-bold bg-brand-bg text-brand-text border border-brand-divider hover:border-[#3987e5]/50 hover:text-[#7fb2f0] transition-colors flex items-center gap-1"
+							>
+								<ArrowDownLeft class="w-3.5 h-3.5" /> Retirar
+							</button>
+						{/if}
 						<button
 							type="button"
 							onclick={() => openNew('saving')}
@@ -1096,7 +1155,18 @@
 											{s.monthlyGoal > 0 ? `${Math.round(s.goalPct)}%` : `${Math.round(s.sharePct)}%`}
 										</span>
 									</div>
-									<p class="text-sm font-black text-brand-text tabular-nums">{formatCOP(s.total)}</p>
+									<div class="flex items-center justify-between gap-2">
+										<p class="text-sm font-black text-brand-text tabular-nums">{formatCOP(s.total)}</p>
+										{#if s.total > 0}
+											<button
+												type="button"
+												onclick={() => openWithdraw(`sub:${s.sub.id}`)}
+												class="text-[11px] font-bold text-[#7fb2f0] hover:underline shrink-0"
+											>
+												Retirar
+											</button>
+										{/if}
+									</div>
 									<div class="h-1.5 rounded-full bg-brand-bg overflow-hidden">
 										<div
 											class="h-full rounded-full {s.monthlyGoal > 0 && s.goalPct >= 100 ? 'bg-brand-accent' : 'bg-[#3987e5]'}"
@@ -1145,7 +1215,7 @@
 						</h2>
 						<p class="text-xs text-brand-text-muted mt-0.5">
 							Total gastado en {MONTHS[month].toLowerCase()} frente a la suma de cada categoría
-							<span class="tabular-nums">({formatCOP(catBudgetsUsed)} de {formatCOP(catBudgetsLimit)})</span>
+							<span class="tabular-nums">({formatCOP(catBudgetsUsed)} de {formatCOP(catBudgetsLimit)} · Quedan {formatCOP(catBudgetsRemaining)})</span>
 						</p>
 					</div>
 					{#if catBudgetsOver > 0}
@@ -1336,8 +1406,12 @@
 									<td class="px-3 py-3 text-brand-text-muted text-xs">
 										{#if acc}{accountTypeMeta(acc.type).icon} {acc.name}{:else if pm}{pm.icon} {pm.label}{:else}—{/if}
 									</td>
-									<td class="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap {amountClass(tx.type)}">
-										{typeMeta(tx.type).sign}{formatCOP(tx.amount)}
+									<td class="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap {tx.type === 'saving' && Number(tx.amount) < 0 ? 'text-brand-accent' : amountClass(tx.type)}">
+										{#if tx.type === 'saving' && Number(tx.amount) < 0}
+											← +{formatCOP(Math.abs(Number(tx.amount)))}
+										{:else}
+											{typeMeta(tx.type).sign}{formatCOP(tx.amount)}
+										{/if}
 									</td>
 									<td class="px-5 py-3">
 										<div class="flex justify-end gap-1 opacity-60 group-hover:opacity-100">
@@ -1367,7 +1441,13 @@
 									</p>
 									<p class="text-[11px] text-brand-text-muted/80">{txDate(tx)}</p>
 								</div>
-								<span class="text-sm font-bold tabular-nums shrink-0 {amountClass(tx.type)}">{typeMeta(tx.type).sign}{formatCOP(tx.amount)}</span>
+								<span class="text-sm font-bold tabular-nums shrink-0 {tx.type === 'saving' && Number(tx.amount) < 0 ? 'text-brand-accent' : amountClass(tx.type)}">
+									{#if tx.type === 'saving' && Number(tx.amount) < 0}
+										← +{formatCOP(Math.abs(Number(tx.amount)))}
+									{:else}
+										{typeMeta(tx.type).sign}{formatCOP(tx.amount)}
+									{/if}
+								</span>
 							</button>
 						</li>
 					{/each}
@@ -1437,6 +1517,18 @@
 		{transactions}
 		onclose={() => (accountsOpen = false)}
 		onchanged={() => { loadAccounts(); loadTransactions(); }}
+	/>
+
+	<WithdrawSavingSheet
+		open={withdrawOpen}
+		boardId={board.id}
+		options={savingBucketOptions}
+		initialKey={withdrawInitialKey}
+		{accounts}
+		{transactions}
+		onclose={() => (withdrawOpen = false)}
+		onsaved={onWithdrawSaved}
+		onmanageaccounts={() => { withdrawOpen = false; accountsOpen = true; }}
 	/>
 
 	<CategoriesSheet

@@ -81,6 +81,7 @@
 	let submitAgain = false;
 
 	const isEdit = $derived(!!transaction);
+	const isSavingWithdrawal = $derived(transaction?.type === 'saving' && Number(transaction.amount) < 0);
 	const amount = $derived(Number(digits || 0));
 	const canUseMixed = $derived(type === 'expense' && !isEdit && accounts.length >= 2);
 
@@ -89,7 +90,7 @@
 	const selectedAvailable = $derived(selectedAccount ? balanceOfAccount(selectedAccount) : 0);
 
 	const fundsCheck = $derived(
-		(type === 'expense' || type === 'saving') && !mixedMode
+		(type === 'expense' || (type === 'saving' && !isSavingWithdrawal)) && !mixedMode
 			? checkAccountFunds(selectedAccount, selectedAvailable, amount)
 			: ({ ok: true } as const)
 	);
@@ -158,7 +159,7 @@
 		if (!open) return;
 		const tx = transaction;
 		type = tx?.type ?? initialType;
-		digits = tx ? String(Math.round(Number(tx.amount))) : '';
+		digits = tx ? String(Math.round(Math.abs(Number(tx.amount)))) : '';
 		categoryId = tx?.category_id ?? '';
 		subcategoryId = tx?.subcategory_id ?? '';
 		mixedMode = false;
@@ -330,7 +331,7 @@
 			const payload = {
 				board_id: boardId,
 				type,
-				amount,
+				amount: isSavingWithdrawal && type === 'saving' ? -amount : amount,
 				account_id: accountId === '' ? null : accountId,
 				category_id: categoryId === '' ? null : categoryId,
 				subcategory_id: subcategoryId === '' ? null : subcategoryId,
