@@ -359,6 +359,8 @@ export interface SavingSubSummary {
 	sharePct: number;
 	monthlyGoal: number;
 	goalPct: number;
+	/** Notas/descripciones registradas en esa subcategoría (ej. vencimientos de CDTs). */
+	notes: string[];
 }
 
 /**
@@ -366,14 +368,14 @@ export interface SavingSubSummary {
  * lo aportado en el mes seleccionado y el avance frente a su meta mensual (si tiene).
  */
 export function summarizeSavingSubcategories(
-	allTx: Pick<FinanceTransaction, 'type' | 'amount' | 'date' | 'subcategory_id'>[],
+	allTx: Pick<FinanceTransaction, 'type' | 'amount' | 'date' | 'subcategory_id' | 'description'>[],
 	categories: FinanceCategory[],
 	subcategories: FinanceSubcategory[],
 	monthStart: string,
 	nextMonthStart: string
 ): SavingSubSummary[] {
 	const savingCatMap = new Map(categories.filter((c) => c.type === 'saving').map((c) => [c.id, c]));
-	const totals = new Map<number, { total: number; monthTotal: number }>();
+	const totals = new Map<number, { total: number; monthTotal: number; notes: string[] }>();
 	let grandTotal = 0;
 
 	for (const t of allTx) {
@@ -381,9 +383,13 @@ export function summarizeSavingSubcategories(
 		const amt = Number(t.amount) || 0;
 		if (amt <= 0) continue;
 		const inMonth = t.date >= monthStart && t.date < nextMonthStart;
-		const entry = totals.get(t.subcategory_id) ?? { total: 0, monthTotal: 0 };
+		const entry = totals.get(t.subcategory_id) ?? { total: 0, monthTotal: 0, notes: [] };
 		entry.total += amt;
 		if (inMonth) entry.monthTotal += amt;
+		const note = t.description?.trim();
+		if (note && !/^saldo inicial\b/i.test(note) && !entry.notes.includes(note)) {
+			entry.notes.push(note);
+		}
 		totals.set(t.subcategory_id, entry);
 		grandTotal += amt;
 	}
@@ -392,7 +398,7 @@ export function summarizeSavingSubcategories(
 	for (const sub of subcategories) {
 		const cat = savingCatMap.get(sub.category_id);
 		if (!cat) continue;
-		const entry = totals.get(sub.id) ?? { total: 0, monthTotal: 0 };
+		const entry = totals.get(sub.id) ?? { total: 0, monthTotal: 0, notes: [] };
 		const monthlyGoal = Number(sub.monthly_budget ?? 0) > 0 ? Number(sub.monthly_budget) : 0;
 		rows.push({
 			sub,
@@ -401,7 +407,8 @@ export function summarizeSavingSubcategories(
 			monthTotal: entry.monthTotal,
 			sharePct: grandTotal > 0 ? (entry.total / grandTotal) * 100 : 0,
 			monthlyGoal,
-			goalPct: monthlyGoal > 0 ? (entry.monthTotal / monthlyGoal) * 100 : 0
+			goalPct: monthlyGoal > 0 ? (entry.monthTotal / monthlyGoal) * 100 : 0,
+			notes: entry.notes
 		});
 	}
 

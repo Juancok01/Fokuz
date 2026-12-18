@@ -1120,6 +1120,13 @@
 											{/if}
 										{/if}
 									</div>
+									{#if s.notes.length > 0}
+										<div class="space-y-0.5 pt-1 border-t border-brand-divider/40">
+											{#each s.notes as note (note)}
+												<p class="text-[11px] text-[#7fb2f0]/90 truncate" title={note}>📝 {note}</p>
+											{/each}
+										</div>
+									{/if}
 								</li>
 							{/each}
 						</ul>

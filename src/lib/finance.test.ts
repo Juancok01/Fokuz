@@ -157,8 +157,8 @@ describe('totales del mes', () => {
 			{ id: 12, category_id: 2, name: 'D1', monthly_budget: 200_000 }
 		];
 		const txs = [
-			{ type: 'saving' as TxType, amount: 1_500_000, date: '2026-11-10', subcategory_id: 10 },
-			{ type: 'saving' as TxType, amount: 500_000, date: '2026-12-05', subcategory_id: 10 }
+			{ type: 'saving' as TxType, amount: 1_500_000, date: '2026-11-10', subcategory_id: 10, description: 'Saldo inicial' },
+			{ type: 'saving' as TxType, amount: 500_000, date: '2026-12-05', subcategory_id: 10, description: 'CDT vence 29 de marzo' }
 		];
 
 		const res = summarizeSavingSubcategories(txs, cats, subs, '2026-12-01', '2027-01-01');
@@ -167,8 +167,10 @@ describe('totales del mes', () => {
 		expect(res[0].total).toBe(2_000_000);
 		expect(res[0].monthTotal).toBe(500_000);
 		expect(res[0].goalPct).toBe(50);
+		expect(res[0].notes).toEqual(['CDT vence 29 de marzo']);
 		expect(res[1].sub.name).toBe('Viaje');
 		expect(res[1].total).toBe(0);
+		expect(res[1].notes).toEqual([]);
 	});
 
 	it('filtra por rango [inicio, fin) del mes', () => {
