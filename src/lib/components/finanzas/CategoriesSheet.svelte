@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { X, Plus, Trash2, Check, ChevronDown, Pencil, CornerDownRight } from '@lucide/svelte';
+	import { X, Plus, Trash2, Check, ChevronDown, Pencil, CornerDownRight, Wallet } from '@lucide/svelte';
 	import { supabase } from '$lib/supabaseClient';
 	import { digitsOnly, formatCOP, formatDigits, sumSubcategoryBudgets, type FinanceCategory, type FinanceSubcategory, type TxType } from '$lib/finance';
 
@@ -9,7 +9,8 @@
 		categories = [],
 		subcategories = [],
 		onclose,
-		onchanged
+		onchanged,
+		onmanageaccounts
 	}: {
 		open: boolean;
 		boardId: number;
@@ -17,6 +18,7 @@
 		subcategories: FinanceSubcategory[];
 		onclose: () => void;
 		onchanged: () => void;
+		onmanageaccounts?: () => void;
 	} = $props();
 
 	const EMOJIS = ['🛒', '🍔', '☕', '🚌', '⛽', '💡', '🏠', '💊', '🎬', '🛍️', '📚', '🏦', '🐶', '👶', '🎮', '✈️', '🎁', '💼', '✨', '🏷️', '📥', '📦', '💪', '📱'];
@@ -204,9 +206,20 @@
 			<div class="w-12 h-1.5 bg-brand-divider rounded-full mx-auto mb-4 sm:hidden"></div>
 			<div class="flex justify-between items-center mb-4">
 				<h3 class="text-lg font-bold text-brand-text">Categorías</h3>
-				<button class="p-2 bg-brand-surface-elevated rounded-full text-brand-text-muted hover:text-brand-text" onclick={onclose} aria-label="Cerrar">
-					<X class="w-4 h-4" />
-				</button>
+				<div class="flex items-center gap-2">
+					{#if onmanageaccounts}
+						<button
+							type="button"
+							onclick={onmanageaccounts}
+							class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-brand-accent/15 text-brand-accent border border-brand-accent/30 hover:bg-brand-accent/25 flex items-center gap-1.5"
+						>
+							<Wallet class="w-3.5 h-3.5" /> Entidades / Cuentas
+						</button>
+					{/if}
+					<button class="p-2 bg-brand-surface-elevated rounded-full text-brand-text-muted hover:text-brand-text" onclick={onclose} aria-label="Cerrar">
+						<X class="w-4 h-4" />
+					</button>
+				</div>
 			</div>
 
 			<div class="grid grid-cols-3 bg-brand-bg rounded-xl p-1 mb-4">

@@ -1362,6 +1362,7 @@
 		{subcategories}
 		onclose={() => (categoriesOpen = false)}
 		onchanged={() => { loadCategories(); loadTransactions(); }}
+		onmanageaccounts={() => { categoriesOpen = false; accountsOpen = true; }}
 	/>
 
 	<BudgetSheet
